@@ -1,20 +1,26 @@
-# ungdung_antam
+# AnTam App
 
-A new Flutter project.
+Ứng dụng chăm sóc sức khỏe người cao tuổi.
 
-## Getting Started
+## Công nghệ
 
-This project is a starting point for a Flutter application.
+* Flutter
+* Firebase Auth
+* Cloud Firestore
+* Firebase Storage
+* Firebase Cloud Messaging
 
-A few resources to get you started if this is your first Flutter project:
+## Chức năng
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
+* Đăng nhập / Đăng ký
+* Theo dõi sức khỏe
+* Nhắc uống thuốc
+* SOS khẩn cấp
+* Đặt lịch khám
+* Chat realtime
+* Thông báo
+* Quản lý người chăm sóc
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
-# AnTam_App
-# AnTam_App
+## Tác giả
 
-
+Nguyễn Tiến Lộc
