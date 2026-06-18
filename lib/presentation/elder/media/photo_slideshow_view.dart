@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:intl/intl.dart';
 
 class PhotoSlideshowScreen extends StatefulWidget {
   const PhotoSlideshowScreen({super.key});
@@ -49,6 +50,43 @@ class _PhotoSlideshowScreenState extends State<PhotoSlideshowScreen> {
     });
   }
 
+  List<QueryDocumentSnapshot> _sortMemories(
+    List<QueryDocumentSnapshot> photos,
+  ) {
+    final sorted = [...photos];
+    sorted.sort((a, b) {
+      final aData = a.data() as Map<String, dynamic>;
+      final bData = b.data() as Map<String, dynamic>;
+      final aDue = _isMemoryDue(aData);
+      final bDue = _isMemoryDue(bData);
+      if (aDue != bDue) return aDue ? -1 : 1;
+      final aDate =
+          _readDate(aData['date']) ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final bDate =
+          _readDate(bData['date']) ?? DateTime.fromMillisecondsSinceEpoch(0);
+      return bDate.compareTo(aDate);
+    });
+    return sorted;
+  }
+
+  bool _isMemoryDue(Map<String, dynamic> data) {
+    final reminder = _readDate(data['reminder_at']);
+    final repeat = data['repeat_yearly'] as bool? ?? false;
+    final now = DateTime.now();
+    if (reminder == null) return false;
+    if (repeat) {
+      return reminder.month == now.month && reminder.day == now.day;
+    }
+    return !reminder.isAfter(DateTime(now.year, now.month, now.day, 23, 59));
+  }
+
+  DateTime? _readDate(dynamic value) {
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value);
+    return null;
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
@@ -71,7 +109,7 @@ class _PhotoSlideshowScreenState extends State<PhotoSlideshowScreen> {
                 if (!snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                final photos = snapshot.data!.docs;
+                final photos = _sortMemories(snapshot.data!.docs);
                 if (photos.isEmpty) {
                   return const Center(
                     child: Text(
@@ -95,7 +133,78 @@ class _PhotoSlideshowScreenState extends State<PhotoSlideshowScreen> {
                       itemBuilder: (context, index) {
                         final data =
                             photos[index].data() as Map<String, dynamic>;
-                        return Image.network(data['url'], fit: BoxFit.contain);
+                        final isDue = _isMemoryDue(data);
+                        return Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Image.network(data['url'], fit: BoxFit.contain),
+                            Positioned(
+                              left: 24,
+                              right: 24,
+                              bottom: 110,
+                              child: Container(
+                                padding: const EdgeInsets.all(18),
+                                decoration: BoxDecoration(
+                                  color: Colors.black54,
+                                  borderRadius: BorderRadius.circular(24),
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (isDue)
+                                      Container(
+                                        margin: const EdgeInsets.only(
+                                          bottom: 8,
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 6,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF00A63E),
+                                          borderRadius: BorderRadius.circular(
+                                            99,
+                                          ),
+                                        ),
+                                        child: const Text(
+                                          'Kỷ niệm hôm nay',
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                    Text(
+                                      (data['title'] ?? 'Kỷ niệm gia đình')
+                                          .toString(),
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 24,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    if ((data['note'] ?? '')
+                                        .toString()
+                                        .isNotEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 8),
+                                        child: Text(
+                                          data['note'].toString(),
+                                          textAlign: TextAlign.center,
+                                          style: const TextStyle(
+                                            color: Colors.white70,
+                                            fontSize: 16,
+                                            height: 1.35,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
                       },
                     ),
                     Positioned(
@@ -124,8 +233,8 @@ class _PhotoSlideshowScreenState extends State<PhotoSlideshowScreen> {
                             color: Colors.black54,
                             borderRadius: BorderRadius.circular(20),
                           ),
-                          child: const Text(
-                            "Kỷ niệm gia đình",
+                          child: Text(
+                            DateFormat('dd/MM/yyyy').format(DateTime.now()),
                             style: TextStyle(
                               color: Colors.white,
                               fontSize: 24,

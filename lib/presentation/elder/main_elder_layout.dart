@@ -9,14 +9,16 @@ import 'package:ungdung_antam/presentation/elder/sos/sos_trigger_screen.dart';
 import 'package:ungdung_antam/presentation/shared/family_photo_screen.dart';
 
 class MainElderLayout extends StatefulWidget {
-  const MainElderLayout({super.key});
+  const MainElderLayout({super.key, this.initialIndex = 0});
+
+  final int initialIndex;
 
   @override
   State<MainElderLayout> createState() => _MainElderLayoutState();
 }
 
 class _MainElderLayoutState extends State<MainElderLayout> {
-  int _currentIndex = 0;
+  late int _currentIndex;
 
   // 5 Tab chính dành cho Cha mẹ: Hiện đại, chữ to, dễ thao tác
   final List<Widget> _screens = [
@@ -30,6 +32,12 @@ class _MainElderLayoutState extends State<MainElderLayout> {
   // Màu sắc đặc trưng cho giao diện Cha mẹ (Xanh đậm tin cậy)
   static const Color kPrimary = Color(0xFF00385E);
   static const Color kInactive = Color(0xFF54615A);
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.initialIndex.clamp(0, _screens.length - 1);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -91,7 +99,7 @@ class _MainElderLayoutState extends State<MainElderLayout> {
           Expanded(
             child: _buildNavItem(
               icon: Icons.photo_library_rounded,
-              label: "Cài đặt",
+              label: "Ảnh",
               index: 4,
             ),
           ),

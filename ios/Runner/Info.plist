@@ -47,6 +47,10 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 		<string>Ứng dụng cần truy cập Camera để quét đơn thuốc.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Ứng dụng cần truy cập vị trí để gửi SOS và kiểm tra vùng an toàn.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Ứng dụng cần truy cập vị trí để cảnh báo khi người thân ra khỏi vùng an toàn.</string>
 	
 
 </dict>

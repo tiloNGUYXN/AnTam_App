@@ -1,7 +1,28 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
-class UserManagementView extends StatelessWidget {
+class UserManagementView extends StatefulWidget {
   const UserManagementView({super.key});
+
+  @override
+  State<UserManagementView> createState() => _UserManagementViewState();
+}
+
+class _UserManagementViewState extends State<UserManagementView> {
+  final _searchController = TextEditingController();
+  String _keyword = '';
+
+  static const Color kPrimary = Color(0xFF00385E);
+  static const Color kDanger = Color(0xFFBA1A1A);
+  static const roles = ['elder', 'caregiver', 'admin'];
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -11,28 +32,30 @@ class UserManagementView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            "Quản lý Người dùng",
+            'Quản lý Người dùng',
             style: TextStyle(
               fontSize: 32,
               fontWeight: FontWeight.bold,
-              color: Color(0xFF00385E),
+              color: kPrimary,
             ),
           ),
           const SizedBox(height: 8),
           const Text(
-            "Quản lý tài khoản, xác thực và phân quyền nhân sự.",
+            'Quản lý tài khoản, xác thực và phân quyền elder/caregiver/admin theo thời gian thực.',
             style: TextStyle(color: Colors.grey, fontSize: 16),
           ),
-          const SizedBox(height: 40),
-
-          // Thanh công cụ
+          const SizedBox(height: 32),
           Row(
             children: [
               SizedBox(
-                width: 400,
+                width: 440,
                 child: TextField(
+                  controller: _searchController,
+                  onChanged: (value) {
+                    setState(() => _keyword = value.trim().toLowerCase());
+                  },
                   decoration: InputDecoration(
-                    hintText: "Tìm kiếm tên, số điện thoại hoặc vai trò...",
+                    hintText: 'Tìm tên, email, SĐT, vai trò...',
                     prefixIcon: const Icon(Icons.search),
                     filled: true,
                     fillColor: Colors.white,
@@ -44,68 +67,49 @@ class UserManagementView extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF00385E),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 18,
-                  ),
-                ),
-                icon: const Icon(Icons.person_add_alt_1_rounded),
-                label: const Text("THÊM TÀI KHOẢN"),
-                onPressed: () {},
-              ),
+              _buildSummaryChips(),
             ],
           ),
           const SizedBox(height: 24),
-
-          // Bảng người dùng
           Expanded(
             child: Container(
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(24),
               ),
-              child: ListView.separated(
-                itemCount: 10,
-                separatorBuilder: (context, index) => const Divider(height: 1),
-                itemBuilder: (context, index) {
-                  return ListTile(
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 12,
-                    ),
-                    leading: CircleAvatar(
-                      backgroundColor: Colors.blue.shade50,
-                      child: const Icon(Icons.person, color: Color(0xFF00385E)),
-                    ),
-                    title: const Text(
-                      "Nguyễn Văn A",
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    subtitle: const Text(
-                      "Vai trò: Người chăm sóc • 0912 345 678",
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _buildRoleChip("Carer"),
-                        const SizedBox(width: 24),
-                        IconButton(
-                          icon: const Icon(Icons.edit_note_rounded),
-                          onPressed: () {},
-                        ),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.delete_outline_rounded,
-                            color: Colors.red,
-                          ),
-                          onPressed: () {},
-                        ),
-                      ],
-                    ),
+              child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                stream: FirebaseFirestore.instance
+                    .collection('users')
+                    .snapshots(),
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+
+                  final users = [...snapshot.data?.docs ?? []];
+                  users.sort((a, b) {
+                    final aDate = _readDate(a.data()['created_at']);
+                    final bDate = _readDate(b.data()['created_at']);
+                    return (bDate ?? DateTime.fromMillisecondsSinceEpoch(0))
+                        .compareTo(
+                          aDate ?? DateTime.fromMillisecondsSinceEpoch(0),
+                        );
+                  });
+
+                  final filtered = users.where(_matchesSearch).toList();
+                  if (filtered.isEmpty) {
+                    return const Center(
+                      child: Text('Không có người dùng phù hợp.'),
+                    );
+                  }
+
+                  return ListView.separated(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      return _buildUserRow(filtered[index]);
+                    },
                   );
                 },
               ),
@@ -116,20 +120,187 @@ class UserManagementView extends StatelessWidget {
     );
   }
 
+  Widget _buildSummaryChips() {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('users').snapshots(),
+      builder: (context, snapshot) {
+        final docs = snapshot.data?.docs ?? [];
+        final elder = docs.where((d) => d.data()['role'] == 'elder').length;
+        final caregiver = docs.where((d) {
+          final role = d.data()['role'];
+          return role == 'caregiver' || role == 'carer';
+        }).length;
+        final admin = docs.where((d) => d.data()['role'] == 'admin').length;
+        return Wrap(
+          spacing: 10,
+          children: [
+            _buildSmallChip('Elder: $elder', Colors.green),
+            _buildSmallChip('Caregiver: $caregiver', kPrimary),
+            _buildSmallChip('Admin: $admin', Colors.deepPurple),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildUserRow(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
+    final data = doc.data();
+    final name = (data['name'] ?? data['fullName'] ?? 'Chưa đặt tên')
+        .toString();
+    final email = (data['email'] ?? '').toString();
+    final phone = (data['phone'] ?? '').toString();
+    final role = _normalizeRole((data['role'] ?? 'elder').toString());
+    final disabled = data['disabled'] as bool? ?? false;
+    final deviceId = (data['device_id'] ?? '').toString();
+    final createdAt = _readDate(data['created_at']);
+
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      leading: CircleAvatar(
+        backgroundColor: disabled
+            ? Colors.grey.shade200
+            : kPrimary.withValues(alpha: 0.08),
+        child: Icon(
+          disabled ? Icons.person_off_rounded : Icons.person_rounded,
+          color: disabled ? Colors.grey : kPrimary,
+        ),
+      ),
+      title: Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
+      subtitle: Text(
+        [
+          if (email.isNotEmpty) email,
+          if (phone.isNotEmpty) phone,
+          if (deviceId.isNotEmpty) 'Device: $deviceId',
+          if (createdAt != null) DateFormat('dd/MM/yyyy').format(createdAt),
+        ].join(' • '),
+      ),
+      trailing: Wrap(
+        spacing: 12,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          DropdownButton<String>(
+            value: role,
+            underline: const SizedBox.shrink(),
+            items: roles.map((item) {
+              return DropdownMenuItem(value: item, child: Text(item));
+            }).toList(),
+            onChanged: (value) {
+              if (value != null) _updateRole(doc.id, value, name);
+            },
+          ),
+          _buildRoleChip(role),
+          Switch(
+            value: !disabled,
+            activeThumbColor: kPrimary,
+            onChanged: (enabled) => _setUserEnabled(doc.id, enabled, name),
+          ),
+        ],
+      ),
+    );
+  }
+
+  bool _matchesSearch(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
+    if (_keyword.isEmpty) return true;
+    final data = doc.data();
+    final text = [
+      doc.id,
+      data['name'],
+      data['fullName'],
+      data['email'],
+      data['phone'],
+      data['role'],
+      data['device_id'],
+    ].whereType<Object>().join(' ').toLowerCase();
+    return text.contains(_keyword);
+  }
+
+  Future<void> _updateRole(String uid, String role, String name) async {
+    await FirebaseFirestore.instance.collection('users').doc(uid).set({
+      'role': role,
+      'updated_at': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    await _writeAdminLog(
+      action: 'update_user_role',
+      targetId: uid,
+      message: 'Đổi vai trò $name thành $role',
+    );
+  }
+
+  Future<void> _setUserEnabled(String uid, bool enabled, String name) async {
+    await FirebaseFirestore.instance.collection('users').doc(uid).set({
+      'disabled': !enabled,
+      'updated_at': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    await _writeAdminLog(
+      action: enabled ? 'enable_user' : 'disable_user',
+      targetId: uid,
+      message: '${enabled ? 'Mở khóa' : 'Khóa'} tài khoản $name',
+    );
+  }
+
+  Future<void> _writeAdminLog({
+    required String action,
+    required String targetId,
+    required String message,
+  }) async {
+    final admin = FirebaseAuth.instance.currentUser;
+    await FirebaseFirestore.instance.collection('system_logs').add({
+      'actor_uid': admin?.uid,
+      'actor_email': admin?.email,
+      'action': action,
+      'target_id': targetId,
+      'message': message,
+      'level': 'info',
+      'timestamp': FieldValue.serverTimestamp(),
+    });
+  }
+
+  String _normalizeRole(String role) {
+    if (role == 'carer') return 'caregiver';
+    if (roles.contains(role)) return role;
+    return 'elder';
+  }
+
+  DateTime? _readDate(dynamic value) {
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value);
+    return null;
+  }
+
   Widget _buildRoleChip(String role) {
+    final color = role == 'admin'
+        ? Colors.deepPurple
+        : role == 'elder'
+        ? Colors.green
+        : kPrimary;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
-        color: Colors.blue.withValues(alpha: 0.1),
+        color: color.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
-        role,
-        style: const TextStyle(
-          color: Color(0xFF00385E),
+        role.toUpperCase(),
+        style: TextStyle(
+          color: color,
           fontSize: 12,
           fontWeight: FontWeight.bold,
         ),
+      ),
+    );
+  }
+
+  Widget _buildSmallChip(String label, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(color: color, fontWeight: FontWeight.bold),
       ),
     );
   }

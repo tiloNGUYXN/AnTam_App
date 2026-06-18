@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:intl/intl.dart';
 
 class AdminDashboardView extends StatelessWidget {
   const AdminDashboardView({super.key});
@@ -63,35 +65,66 @@ class AdminDashboardView extends StatelessWidget {
   }
 
   Widget _buildTopKPIs() {
-    return Row(
-      children: [
-        _buildKPICard(
-          title: "Bệnh nhân đang kết nối",
-          value: "1,284",
-          trend: "+4.2% Tăng trưởng",
-          icon: Icons.diversity_3,
-          color: kPrimary,
-          isPrimary: true,
-        ),
-        const SizedBox(width: 24),
-        _buildKPICard(
-          title: "Đồng bộ hệ thống",
-          value: "99.9%",
-          trend: "Ổn định",
-          icon: Icons.sync_rounded,
-          color: const Color(0xFFD8E6DC),
-          valueColor: const Color(0xFF191C1E),
-        ),
-        const SizedBox(width: 24),
-        _buildKPICard(
-          title: "SOS Chờ xử lý",
-          value: "02",
-          trend: "Ưu tiên mức A",
-          icon: Icons.warning_rounded,
-          color: kDangerBg,
-          valueColor: kDanger,
-        ),
-      ],
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('users').snapshots(),
+      builder: (context, usersSnapshot) {
+        return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: FirebaseFirestore.instance.collection('alerts').snapshots(),
+          builder: (context, alertsSnapshot) {
+            return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance
+                  .collection('health_metrics')
+                  .limit(500)
+                  .snapshots(),
+              builder: (context, healthSnapshot) {
+                final users = usersSnapshot.data?.docs ?? [];
+                final alerts = alertsSnapshot.data?.docs ?? [];
+                final healthCount = healthSnapshot.data?.docs.length ?? 0;
+                final pendingSos = alerts.where((doc) {
+                  final data = doc.data();
+                  return data['type'] == 'SOS_EMERGENCY' &&
+                      data['status'] == 'pending';
+                }).length;
+                final syncCollectionsLoaded =
+                    usersSnapshot.hasData &&
+                    alertsSnapshot.hasData &&
+                    healthSnapshot.hasData;
+
+                return Row(
+                  children: [
+                    _buildKPICard(
+                      title: "Người dùng hệ thống",
+                      value: users.length.toString(),
+                      trend: "Realtime Firestore",
+                      icon: Icons.diversity_3,
+                      color: kPrimary,
+                      isPrimary: true,
+                    ),
+                    const SizedBox(width: 24),
+                    _buildKPICard(
+                      title: "Bản ghi sức khỏe",
+                      value: healthCount.toString(),
+                      trend: syncCollectionsLoaded ? "Đang đồng bộ" : "Đang tải",
+                      icon: Icons.sync_rounded,
+                      color: const Color(0xFFD8E6DC),
+                      valueColor: const Color(0xFF191C1E),
+                    ),
+                    const SizedBox(width: 24),
+                    _buildKPICard(
+                      title: "SOS Chờ xử lý",
+                      value: pendingSos.toString().padLeft(2, '0'),
+                      trend: pendingSos > 0 ? "Ưu tiên mức A" : "Ổn định",
+                      icon: Icons.warning_rounded,
+                      color: kDangerBg,
+                      valueColor: kDanger,
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        );
+      },
     );
   }
 
@@ -179,47 +212,74 @@ class AdminDashboardView extends StatelessWidget {
   }
 
   Widget _buildChartSection() {
-    return Container(
-      height: 380,
-      padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(40),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 20,
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            "Tỷ lệ tuân thủ dùng thuốc",
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: kPrimary,
-            ),
-          ),
-          const SizedBox(height: 20),
-          Expanded(
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.grey.shade100,
-                borderRadius: BorderRadius.circular(20),
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('medication_history')
+          .limit(500)
+          .snapshots(),
+      builder: (context, snapshot) {
+        final docs = snapshot.data?.docs ?? [];
+        final taken = docs.where((doc) => doc.data()['status'] == 'taken').length;
+        final total = docs.length;
+        final percent = total == 0 ? 0 : ((taken / total) * 100).round();
+
+        return Container(
+          height: 380,
+          padding: const EdgeInsets.all(32),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(40),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.02),
+                blurRadius: 20,
               ),
-              child: const Center(
-                child: Text(
-                  "Biểu đồ Thống kê Hệ thống",
-                  style: TextStyle(color: Colors.grey),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                "Tỷ lệ tuân thủ dùng thuốc",
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  color: kPrimary,
                 ),
               ),
-            ),
+              const SizedBox(height: 20),
+              Expanded(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade100,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '$percent%',
+                          style: const TextStyle(
+                            color: kPrimary,
+                            fontSize: 64,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        Text(
+                          '$taken/$total lần xác nhận đã uống thuốc',
+                          style: const TextStyle(color: Colors.grey),
+                        ),
+                      ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -250,21 +310,47 @@ class AdminDashboardView extends StatelessWidget {
           ),
           const SizedBox(height: 24),
           Expanded(
-            child: ListView(
-              children: [
-                _buildSOSLog("Bố Hùng - Bấm nút khẩn cấp", "12:45 PM", true),
-                _buildSOSLog("Mẹ Lan - Nhịp tim tăng vọt", "10:12 AM", false),
-                _buildSOSLog(
-                  "Bà ngoại - Quá giờ uống thuốc",
-                  "09:30 AM",
-                  false,
-                ),
-              ],
+            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance
+                  .collection('alerts')
+                  .limit(20)
+                  .snapshots(),
+              builder: (context, snapshot) {
+                final docs = [...snapshot.data?.docs ?? []];
+                docs.sort((a, b) {
+                  final aDate = _readDate(a.data()['timestamp']);
+                  final bDate = _readDate(b.data()['timestamp']);
+                  return (bDate ?? DateTime.fromMillisecondsSinceEpoch(0))
+                      .compareTo(aDate ?? DateTime.fromMillisecondsSinceEpoch(0));
+                });
+                if (docs.isEmpty) {
+                  return const Center(child: Text('Chưa có cảnh báo.'));
+                }
+                return ListView(
+                  children: docs.take(5).map((doc) {
+                    final data = doc.data();
+                    final type = (data['type'] ?? '').toString();
+                    final time = _readDate(data['timestamp']);
+                    return _buildSOSLog(
+                      '${data['elder_name'] ?? 'Người dùng'} - ${data['title'] ?? type}',
+                      time == null ? 'N/A' : DateFormat('HH:mm').format(time),
+                      type == 'SOS_EMERGENCY',
+                    );
+                  }).toList(),
+                );
+              },
             ),
           ),
         ],
       ),
     );
+  }
+
+  DateTime? _readDate(dynamic value) {
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value);
+    return null;
   }
 
   Widget _buildSOSLog(String title, String time, bool isUrgent) {

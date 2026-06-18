@@ -1,6 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:intl/intl.dart';
 import 'package:ungdung_antam/core/services/database_service.dart';
+import 'package:ungdung_antam/core/services/firebase_data_service.dart';
+import 'package:ungdung_antam/core/services/health_gov_advice_service.dart';
+import 'package:ungdung_antam/data/models/health_advice.dart';
 // import '../../services/notification_service.dart'; // Bỏ comment nếu bạn có hàm hủy báo thức
 
 class ScheduleScreen extends StatefulWidget {
@@ -13,6 +19,12 @@ class ScheduleScreen extends StatefulWidget {
 class _ScheduleScreenState extends State<ScheduleScreen> {
   List<Map<String, dynamic>> _medicines = [];
   bool _isLoading = true;
+  bool _isAdviceLoading = true;
+  String? _deviceId;
+  String? _adviceError;
+  HealthAdvice _currentAdvice = HealthAdvice.fallbackList.first;
+  final HealthGovAdviceService _healthGovAdviceService =
+      HealthGovAdviceService();
 
   // --- Bảng màu chuẩn theo Design System của App ---
   static const Color kPrimary = Color(0xFF00385E);
@@ -25,7 +37,15 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   @override
   void initState() {
     super.initState();
+    _loadDeviceId();
     _loadMedicines(); // Gọi dữ liệu ngay khi mở màn hình
+    _loadHealthAdvice();
+  }
+
+  void _loadDeviceId() {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    _deviceId = 'AT-${user.uid.substring(0, 6).toUpperCase()}';
   }
 
   // --- HÀM LẤY DỮ LIỆU TỪ SQLITE ---
@@ -53,6 +73,34 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text("Đã xóa lịch nhắc uống thuốc!")),
     );
+  }
+
+  Future<void> _loadHealthAdvice({bool forceRefresh = false}) async {
+    if (mounted) {
+      setState(() {
+        _isAdviceLoading = true;
+        _adviceError = null;
+      });
+    }
+
+    try {
+      final advice = await _healthGovAdviceService.nextAdvice(
+        forceRefresh: forceRefresh,
+      );
+      if (!mounted) return;
+      setState(() => _currentAdvice = advice);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _currentAdvice = HealthAdvice.fallbackList.first;
+        _adviceError = 'Không tải được dữ liệu Health.gov';
+      });
+      debugPrint('Lỗi tải lời khuyên Health.gov: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isAdviceLoading = false);
+      }
+    }
   }
 
   @override
@@ -84,15 +132,21 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator(color: kPrimary))
-          : _medicines.isEmpty
-          ? _buildEmptyState()
-          : _buildMedicineList(),
+          : _buildScheduleContent(),
     );
   }
 
   // --- GIAO DIỆN KHI CHƯA CÓ THUỐC NÀO TRONG DB ---
   Widget _buildEmptyState() {
-    return Center(
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
+      decoration: BoxDecoration(
+        color: kSurfaceContainerLowest,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -136,22 +190,319 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   }
 
   // --- GIAO DIỆN DANH SÁCH THUỐC ĐÃ LƯU ---
-  Widget _buildMedicineList() {
+  Widget _buildScheduleContent() {
     return RefreshIndicator(
       color: kPrimary,
-      onRefresh: _loadMedicines, // Vuốt xuống để làm mới
-      child: ListView.builder(
+      onRefresh: () async {
+        await _loadMedicines();
+        await _loadHealthAdvice(forceRefresh: true);
+      },
+      child: ListView(
         padding: const EdgeInsets.only(
           top: 16,
           bottom: 100,
           left: 24,
           right: 24,
         ),
-        itemCount: _medicines.length,
-        itemBuilder: (context, index) {
-          final med = _medicines[index];
-          return _buildMedicineCard(med);
-        },
+        children: [
+          _buildHealthAdviceCard(),
+          const SizedBox(height: 20),
+          if (_medicines.isEmpty)
+            _buildEmptyState()
+          else
+            ..._medicines.map(_buildMedicineCard),
+          const SizedBox(height: 12),
+          _buildAppointmentSection(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAppointmentSection() {
+    final deviceId = _deviceId;
+    if (deviceId == null) {
+      return const SizedBox.shrink();
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 16),
+        const Text(
+          'Lịch khám bệnh',
+          style: TextStyle(
+            fontSize: 24,
+            fontWeight: FontWeight.bold,
+            color: kPrimary,
+          ),
+        ),
+        const SizedBox(height: 14),
+        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: FirebaseFirestore.instance
+              .collection('appointments')
+              .where('device_id', isEqualTo: deviceId)
+              .snapshots(),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Padding(
+                padding: EdgeInsets.all(20),
+                child: Center(
+                  child: CircularProgressIndicator(color: kPrimary),
+                ),
+              );
+            }
+
+            final appointments = [...snapshot.data?.docs ?? []];
+            appointments.sort((a, b) {
+              final aDate =
+                  _readDate(a.data()['appointment_at']) ??
+                  DateTime.fromMillisecondsSinceEpoch(0);
+              final bDate =
+                  _readDate(b.data()['appointment_at']) ??
+                  DateTime.fromMillisecondsSinceEpoch(0);
+              return aDate.compareTo(bDate);
+            });
+
+            final upcoming = appointments.where((doc) {
+              final date = _readDate(doc.data()['appointment_at']);
+              return date != null &&
+                  date.isAfter(
+                    DateTime.now().subtract(const Duration(days: 1)),
+                  );
+            }).toList();
+
+            if (upcoming.isEmpty) {
+              return _buildAppointmentEmptyState();
+            }
+
+            return Column(
+              children: upcoming
+                  .map((doc) => _buildAppointmentCard(doc.data()))
+                  .toList(),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAppointmentEmptyState() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: kSurfaceContainerLowest,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
+      child: const Row(
+        children: [
+          Icon(Icons.event_available_rounded, color: kPrimary, size: 34),
+          SizedBox(width: 14),
+          Expanded(
+            child: Text(
+              'Chưa có lịch khám sắp tới.',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAppointmentCard(Map<String, dynamic> data) {
+    final title = (data['title'] ?? 'Lịch khám').toString();
+    final location = (data['location'] ?? 'Chưa có địa điểm').toString();
+    final notes = (data['notes'] ?? '').toString();
+    final date = _readDate(data['appointment_at']);
+    final dateText = date == null
+        ? 'Đang cập nhật'
+        : DateFormat('HH:mm - dd/MM/yyyy').format(date);
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF7E8),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: const Color(0xFFFFB59E).withValues(alpha: 0.5),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 58,
+            height: 58,
+            decoration: const BoxDecoration(
+              color: Color(0xFFFFDBD0),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.local_hospital_rounded,
+              color: Color(0xFF842500),
+              size: 30,
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.bold,
+                    color: kPrimary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  dateText,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF842500),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  location,
+                  style: const TextStyle(fontSize: 15, color: Colors.black87),
+                ),
+                if (notes.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    notes,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      color: Colors.black54,
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHealthAdviceCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE8F6FF),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFF0B7DB8), width: 1.4),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Text(
+                  '👨‍⚕️ LỜI KHUYÊN TỪ HEALTH.GOV',
+                  style: TextStyle(
+                    color: Colors.blue.shade800,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: _isAdviceLoading ? null : () => _loadHealthAdvice(),
+                icon: _isAdviceLoading
+                    ? SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.blue.shade700,
+                        ),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Đổi lời khuyên khác'),
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.blue.shade800,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  textStyle: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _buildAdviceChip(_currentAdvice.category),
+              _buildAdviceChip('Người cao tuổi'),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            _isAdviceLoading
+                ? 'Đang lấy lời khuyên mới từ Health.gov...'
+                : _currentAdvice.message,
+            style: const TextStyle(
+              fontSize: 17,
+              height: 1.45,
+              fontStyle: FontStyle.italic,
+              color: Color(0xFF1F2937),
+            ),
+          ),
+          if (_adviceError != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Đang dùng dữ liệu dự phòng. $_adviceError.',
+              style: TextStyle(
+                fontSize: 12,
+                color: Colors.orange.shade900,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          Text(
+            'Nguồn: MyHealthfinder API v4 - ${_currentAdvice.title}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: Colors.blueGrey.shade600,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAdviceChip(String label) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.75),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: kPrimary,
+          fontSize: 12,
+          fontWeight: FontWeight.w800,
+        ),
       ),
     );
   }
@@ -318,6 +669,26 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                       ],
                     ),
                   ],
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 44,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF00A63E),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: () => _confirmMedicationTaken(med),
+                      icon: const Icon(Icons.check_circle_rounded),
+                      label: const Text(
+                        'Xác nhận đã uống',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -325,5 +696,42 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         ),
       ),
     );
+  }
+
+  DateTime? _readDate(dynamic value) {
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value);
+    return null;
+  }
+
+  Future<void> _confirmMedicationTaken(Map<String, dynamic> med) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      _showSnack('Vui lòng đăng nhập để xác nhận.');
+      return;
+    }
+
+    final deviceId = 'AT-${user.uid.substring(0, 6).toUpperCase()}';
+    final name = (med['name'] ?? 'Thuốc').toString();
+    final dose = (med['dose'] ?? '').toString();
+    final note = (med['note'] ?? '').toString();
+
+    await FirebaseProvider().logMedicationIntake(
+      deviceId: deviceId,
+      pillName: name,
+      dose: dose,
+      status: 'taken',
+      note: note.isEmpty ? 'Xác nhận từ lịch thuốc hôm nay' : note,
+    );
+
+    if (!mounted) return;
+    _showSnack('Đã xác nhận uống $name.');
+  }
+
+  void _showSnack(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 }

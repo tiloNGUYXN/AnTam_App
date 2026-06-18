@@ -2,12 +2,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:get/get.dart';
 
 // --- IMPORT CÁC MÀN HÌNH THEO CẤU TRÚC MỚI ---
+import 'package:ungdung_antam/core/services/location_service.dart';
+import 'package:ungdung_antam/core/services/notification_service.dart';
 import 'package:ungdung_antam/presentation/elder/reminders/medication_schedule_view.dart';
 import 'package:ungdung_antam/presentation/shared/ai/medicine_scanner/medicine_recognition_view.dart';
 import 'package:ungdung_antam/presentation/shared/ai/chatbot/assistant_chatbot_view.dart';
@@ -25,6 +26,9 @@ class ElderHomeScreen extends StatefulWidget {
 class _ElderHomeScreenState extends State<ElderHomeScreen> {
   Timer? _geofenceTimer;
   String? _userName;
+  bool _geofenceLocationUnavailable = false;
+  bool _isCheckingGeofence = false;
+  final LocationService _locationService = LocationService();
 
   // --- Bảng màu cho người cao tuổi (Độ tương phản cao, dễ nhìn) ---
   static const Color kBackground = Color(0xFFF7F9FB);
@@ -38,6 +42,7 @@ class _ElderHomeScreenState extends State<ElderHomeScreen> {
   void initState() {
     super.initState();
     _loadUserName();
+    _syncReminderNotifications();
     _startGeofenceCheck();
   }
 
@@ -62,6 +67,17 @@ class _ElderHomeScreenState extends State<ElderHomeScreen> {
     }
   }
 
+  Future<void> _syncReminderNotifications() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    final deviceId = 'AT-${user.uid.substring(0, 6).toUpperCase()}';
+    try {
+      await NotificationService.syncElderRemindersFromFirestore(deviceId);
+    } catch (e) {
+      debugPrint('Lỗi đồng bộ nhắc nhở: $e');
+    }
+  }
+
   void _startGeofenceCheck() {
     _geofenceTimer = Timer.periodic(const Duration(minutes: 2), (timer) {
       _checkGeofence();
@@ -70,24 +86,50 @@ class _ElderHomeScreenState extends State<ElderHomeScreen> {
   }
 
   Future<void> _checkGeofence() async {
+    if (_geofenceLocationUnavailable) return;
+    if (_isCheckingGeofence) return;
+
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
     final deviceId = 'AT-${user.uid.substring(0, 6).toUpperCase()}';
+    _isCheckingGeofence = true;
     try {
-      Position position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-        ),
-      );
+      final position = await _locationService.tryCurrentPosition();
+      if (position == null) {
+        _geofenceLocationUnavailable = true;
+        _geofenceTimer?.cancel();
+        _geofenceTimer = null;
+        debugPrint("Bo qua Geofence: chua cap quyen vi tri hoac GPS dang tat.");
+        return;
+      }
+
+      await FirebaseFirestore.instance
+          .collection('locations')
+          .doc(deviceId)
+          .set({
+            'device_id': deviceId,
+            'elder_uid': user.uid,
+            'elder_name': _userName ?? "Người thân",
+            'latitude': position.latitude,
+            'longitude': position.longitude,
+            'location': '${position.latitude}, ${position.longitude}',
+            'updated_at': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+
       final doc = await FirebaseFirestore.instance
           .collection('safe_zones')
           .doc(deviceId)
           .get();
       if (!doc.exists) return;
       final data = doc.data()!;
-      final double safeLat = data['latitude'];
-      final double safeLng = data['longitude'];
-      final double radius = (data['radius'] as num).toDouble();
+      final bool isActive = data['active'] as bool? ?? true;
+      if (!isActive) return;
+      final double? safeLat = (data['latitude'] as num?)?.toDouble();
+      final double? safeLng = (data['longitude'] as num?)?.toDouble();
+      final double? radius = ((data['radius'] ?? data['radiusMeters']) as num?)
+          ?.toDouble();
+      if (safeLat == null || safeLng == null || radius == null) return;
+
       final Distance distance = const Distance();
       final double meters = distance.as(
         LengthUnit.Meter,
@@ -95,16 +137,34 @@ class _ElderHomeScreenState extends State<ElderHomeScreen> {
         LatLng(safeLat, safeLng),
       );
       if (meters > radius) {
+        final hasPendingAlert = await _hasPendingGeofenceAlert(deviceId);
+        if (hasPendingAlert) return;
+
         await FirebaseProvider().sendGeofenceAlert(
           deviceId: deviceId,
           elderName: _userName ?? "Ông Sơn",
           lat: position.latitude,
           lng: position.longitude,
+          distanceMeters: meters,
+          radiusMeters: radius,
         );
       }
     } catch (e) {
       debugPrint("Lỗi kiểm tra Geofence: $e");
+    } finally {
+      _isCheckingGeofence = false;
     }
+  }
+
+  Future<bool> _hasPendingGeofenceAlert(String deviceId) async {
+    final snapshot = await FirebaseFirestore.instance
+        .collection('alerts')
+        .where('device_id', isEqualTo: deviceId)
+        .where('type', isEqualTo: 'GEOFENCE_VIOLATION')
+        .where('status', isEqualTo: 'pending')
+        .limit(1)
+        .get();
+    return snapshot.docs.isNotEmpty;
   }
 
   @override

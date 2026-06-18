@@ -27,6 +27,8 @@ class _CarerDashboardScreenState extends State<CarerDashboardScreen> {
   static const Color kSecondary = Color(0xFF54615A);
   static const Color kError = Color(0xFFBA1A1A);
 
+  String? _elderDeviceId;
+
   @override
   void initState() {
     super.initState();
@@ -45,7 +47,10 @@ class _CarerDashboardScreenState extends State<CarerDashboardScreen> {
     final linkedElders = userDoc.data()?['linked_elders'] as List?;
 
     if (linkedElders == null || linkedElders.isEmpty) return;
-    final String elderDeviceId = linkedElders[0];
+    final String elderDeviceId = _normalizeDeviceId(linkedElders[0].toString());
+    if (mounted) {
+      setState(() => _elderDeviceId = elderDeviceId);
+    }
 
     FirebaseFirestore.instance
         .collection('alerts')
@@ -71,11 +76,18 @@ class _CarerDashboardScreenState extends State<CarerDashboardScreen> {
       double lat = 0.0;
       double lng = 0.0;
       try {
-        String locationStr = data['location'] ?? '0,0';
-        List<String> coords = locationStr.split(',');
-        if (coords.length >= 2) {
-          lat = double.parse(coords[0].trim());
-          lng = double.parse(coords[1].trim());
+        final rawLat = data['latitude'];
+        final rawLng = data['longitude'];
+        if (rawLat is num && rawLng is num) {
+          lat = rawLat.toDouble();
+          lng = rawLng.toDouble();
+        } else {
+          String locationStr = data['location'] ?? '0,0';
+          List<String> coords = locationStr.split(',');
+          if (coords.length >= 2) {
+            lat = double.parse(coords[0].trim());
+            lng = double.parse(coords[1].trim());
+          }
         }
       } catch (e) {
         debugPrint("Lỗi phân tích tọa độ: $e");
@@ -149,7 +161,20 @@ class _CarerDashboardScreenState extends State<CarerDashboardScreen> {
                       .doc(alertId)
                       .update({'status': 'viewed'});
                   Get.back(); // Đóng dialog
-                  Get.to(() => SOSMapScreen(latitude: lat, longitude: lng));
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!mounted) return;
+                    final deviceId = (data['device_id'] ?? '').toString();
+                    Get.to(
+                      () => SOSMapScreen(
+                        latitude: lat,
+                        longitude: lng,
+                        elderDeviceId: deviceId.isEmpty
+                            ? null
+                            : _normalizeDeviceId(deviceId),
+                        elderName: elderName,
+                      ),
+                    );
+                  });
                 },
                 child: const Text(
                   "Xem bản đồ",
@@ -165,6 +190,13 @@ class _CarerDashboardScreenState extends State<CarerDashboardScreen> {
         );
       });
     }
+  }
+
+  String _normalizeDeviceId(String rawId) {
+    final value = rawId.trim();
+    if (value.startsWith('AT-')) return value;
+    final seed = value.length >= 6 ? value.substring(0, 6) : value;
+    return 'AT-${seed.toUpperCase()}';
   }
 
   @override
@@ -357,106 +389,167 @@ class _CarerDashboardScreenState extends State<CarerDashboardScreen> {
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            "Tổng quan Hôm nay",
-            style: TextStyle(
-              color: Colors.white70,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const SizedBox(height: 4),
-          const Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
+      child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _medicationHistoryStream(),
+        builder: (context, snapshot) {
+          final stats = _calculateTodayResponseStats(snapshot.data?.docs ?? []);
+          final isLoading =
+              _elderDeviceId == null ||
+              snapshot.connectionState == ConnectionState.waiting;
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                "80%",
+              const Text(
+                "Tổng quan Hôm nay",
                 style: TextStyle(
-                  fontSize: 48,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
+                  color: Colors.white70,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
-              SizedBox(width: 8),
-              Text(
-                "Tuân thủ",
-                style: TextStyle(fontSize: 18, color: Colors.white70),
+              const SizedBox(height: 4),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(
+                    isLoading ? "--%" : "${stats.percent}%",
+                    style: const TextStyle(
+                      fontSize: 48,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Text(
+                    "Phản hồi",
+                    style: TextStyle(fontSize: 18, color: Colors.white70),
+                  ),
+                ],
               ),
-            ],
-          ),
-          const SizedBox(height: 24),
-          Container(
-            height: 12,
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.2),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: FractionallySizedBox(
-              alignment: Alignment.centerLeft,
-              widthFactor: 0.8,
-              child: Container(
+              const SizedBox(height: 24),
+              Container(
+                height: 12,
+                width: double.infinity,
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: Colors.white.withValues(alpha: 0.2),
                   borderRadius: BorderRadius.circular(10),
                 ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFFD8E6DC),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  const Text(
-                    "3 Đã uống",
-                    style: TextStyle(
+                child: FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: isLoading ? 0 : stats.ratio,
+                  child: Container(
+                    decoration: BoxDecoration(
                       color: Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
+                      borderRadius: BorderRadius.circular(10),
                     ),
                   ),
-                ],
+                ),
               ),
-              Row(
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFFFFB59E),
-                      shape: BoxShape.circle,
-                    ),
+              const SizedBox(height: 16),
+              if (snapshot.hasError)
+                const Text(
+                  "Không tải được dữ liệu phản hồi hôm nay",
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
                   ),
-                  const SizedBox(width: 6),
-                  const Text(
-                    "1 Chưa uống",
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
+                )
+              else
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _buildHeroLegendItem(
+                      color: const Color(0xFFD8E6DC),
+                      text: isLoading ? "Đang tải" : "${stats.taken} Đã uống",
                     ),
-                  ),
-                ],
-              ),
+                    _buildHeroLegendItem(
+                      color: const Color(0xFFFFB59E),
+                      text: isLoading ? "..." : "${stats.notTaken} Chưa uống",
+                    ),
+                  ],
+                ),
             ],
-          ),
-        ],
+          );
+        },
       ),
     );
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>>? _medicationHistoryStream() {
+    final deviceId = _elderDeviceId;
+    if (deviceId == null) return null;
+
+    return FirebaseFirestore.instance
+        .collection('medication_history')
+        .where('device_id', isEqualTo: deviceId)
+        .orderBy('timestamp', descending: true)
+        .limit(80)
+        .snapshots();
+  }
+
+  _ResponseStats _calculateTodayResponseStats(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+  ) {
+    var taken = 0;
+    var notTaken = 0;
+    final now = DateTime.now();
+
+    for (final doc in docs) {
+      final data = doc.data();
+      final createdAt = _readDate(data['timestamp']);
+      if (createdAt == null || !_isSameDay(createdAt, now)) continue;
+
+      final status = (data['status'] ?? '').toString().toLowerCase();
+      if (status == 'taken') {
+        taken++;
+      } else {
+        notTaken++;
+      }
+    }
+
+    final total = taken + notTaken;
+    final ratio = total == 0 ? 0.0 : taken / total;
+    return _ResponseStats(
+      taken: taken,
+      notTaken: notTaken,
+      ratio: ratio.clamp(0.0, 1.0),
+    );
+  }
+
+  Widget _buildHeroLegendItem({required Color color, required String text}) {
+    return Row(
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          text,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
+
+  DateTime? _readDate(dynamic value) {
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value);
+    return null;
+  }
+
+  bool _isSameDay(DateTime first, DateTime second) {
+    return first.year == second.year &&
+        first.month == second.month &&
+        first.day == second.day;
   }
 
   Widget _buildBentoCard({
@@ -634,4 +727,18 @@ class _CarerDashboardScreenState extends State<CarerDashboardScreen> {
       ),
     );
   }
+}
+
+class _ResponseStats {
+  const _ResponseStats({
+    required this.taken,
+    required this.notTaken,
+    required this.ratio,
+  });
+
+  final int taken;
+  final int notTaken;
+  final double ratio;
+
+  int get percent => (ratio * 100).round();
 }

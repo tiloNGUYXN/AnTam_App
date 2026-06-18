@@ -61,15 +61,40 @@ class FirebaseProvider {
   // ==========================================
   // 2. BẢNG CẢNH BÁO SOS (alerts)
   // ==========================================
-  Future<void> sendSOSAlert(String elderName, String deviceId) async {
+  Future<void> sendSOSAlert(
+    String elderName,
+    String deviceId, {
+    String? elderUid,
+    String? sosEventId,
+    double? latitude,
+    double? longitude,
+    double? accuracyMeters,
+  }) async {
     try {
-      await _firestore.collection('alerts').add({
+      final data = <String, dynamic>{
         'elder_name': elderName,
         'device_id': deviceId,
+        'elder_uid': elderUid,
+        'sos_event_id': sosEventId,
         'type': 'SOS_EMERGENCY',
+        'level': 'emergency',
+        'title': 'Cảnh báo SOS',
+        'message': '$elderName đang cần trợ giúp khẩn cấp.',
         'status': 'pending',
+        'isRead': false,
         'timestamp': FieldValue.serverTimestamp(),
-      });
+        'createdAt': FieldValue.serverTimestamp(),
+      };
+      if (latitude != null && longitude != null) {
+        data['latitude'] = latitude;
+        data['longitude'] = longitude;
+        data['location'] = '$latitude, $longitude';
+      }
+      if (accuracyMeters != null) {
+        data['accuracy_meters'] = accuracyMeters;
+      }
+
+      await _firestore.collection('alerts').add(data);
       debugPrint("Đã đẩy dữ liệu SOS lên Firebase thành công!");
     } catch (e) {
       debugPrint("Lỗi khi gửi SOS: $e");
@@ -158,8 +183,11 @@ class FirebaseProvider {
         'pill_name': pillName,
         'dose': dose,
         'status': status,
+        'is_confirmed': status == 'taken',
         'note': note,
         'timestamp': FieldValue.serverTimestamp(),
+        'confirmed_at': status == 'taken' ? FieldValue.serverTimestamp() : null,
+        'source': 'elder_confirmation',
       });
       debugPrint("Đã lưu lịch sử uống thuốc lên Firebase!");
     } catch (e) {
@@ -189,11 +217,16 @@ class FirebaseProvider {
     try {
       await _firestore.collection('safe_zones').doc(deviceId).set({
         'device_id': deviceId,
+        'elderId': deviceId,
+        'name': address,
         'latitude': lat,
         'longitude': lng,
         'radius': radius, // đơn vị mét
+        'radiusMeters': radius,
         'address': address,
+        'active': true,
         'updated_at': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
       });
       debugPrint("Đã cập nhật vùng an toàn!");
     } catch (e) {
@@ -214,16 +247,35 @@ class FirebaseProvider {
     required String elderName,
     required double lat,
     required double lng,
+    double? distanceMeters,
+    double? radiusMeters,
   }) async {
     try {
-      await _firestore.collection('alerts').add({
+      final message =
+          '$elderName đã đi ra khỏi vùng an toàn${distanceMeters == null ? '' : ' (${distanceMeters.toStringAsFixed(0)}m)'}.';
+      final alertData = <String, dynamic>{
         'device_id': deviceId,
         'elder_name': elderName,
         'type': 'GEOFENCE_VIOLATION',
+        'level': 'danger',
+        'title': 'Vi phạm vùng an toàn',
+        'message': message,
         'status': 'pending',
+        'isRead': false,
+        'latitude': lat,
+        'longitude': lng,
         'location': '$lat, $lng',
         'timestamp': FieldValue.serverTimestamp(),
-      });
+        'createdAt': FieldValue.serverTimestamp(),
+      };
+      if (distanceMeters != null) {
+        alertData['distance_meters'] = distanceMeters;
+      }
+      if (radiusMeters != null) {
+        alertData['radius_meters'] = radiusMeters;
+      }
+
+      await _firestore.collection('alerts').add(alertData);
       debugPrint("Đã gửi cảnh báo vi phạm vùng an toàn!");
     } catch (e) {
       debugPrint("Lỗi khi gửi cảnh báo Geofence: $e");

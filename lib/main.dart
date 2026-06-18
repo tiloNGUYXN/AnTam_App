@@ -8,6 +8,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import 'package:ungdung_antam/firebase_options.dart';
 import 'package:ungdung_antam/core/routes/app_routes.dart';
+import 'package:ungdung_antam/core/services/notification_service.dart';
 
 // Import cac cong vao chinh cua 3 phan he
 import 'package:ungdung_antam/presentation/admin/web_admin_layout.dart';
@@ -25,6 +26,7 @@ import 'package:ungdung_antam/presentation/shared/qr_scanner_screen.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  await NotificationService.initLocalNotifications();
   await Hive.initFlutter();
   runApp(const MyApp());
 }

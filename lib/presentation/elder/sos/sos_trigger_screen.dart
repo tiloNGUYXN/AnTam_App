@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:ungdung_antam/core/services/firebase_data_service.dart';
 
 // Import màn hình Thành công toàn cảnh
 import 'sos_alert_sent_screen.dart';
@@ -23,6 +26,8 @@ class _SOSScreenState extends State<SOSScreen>
   bool _isActivated = false;
   int _countdown = 5;
   Timer? _timer;
+  Timer? _liveLocationStopTimer;
+  StreamSubscription<Position>? _liveLocationSubscription;
   Position? _currentPosition;
 
   // --- BẢNG MÀU CHUẨN ---
@@ -50,6 +55,8 @@ class _SOSScreenState extends State<SOSScreen>
   void dispose() {
     _animationController.dispose();
     _timer?.cancel();
+    _liveLocationStopTimer?.cancel();
+    _liveLocationSubscription?.cancel();
     super.dispose();
   }
 
@@ -91,7 +98,8 @@ class _SOSScreenState extends State<SOSScreen>
           permission == LocationPermission.always) {
         _currentPosition = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.high,
+            accuracy: LocationAccuracy.bestForNavigation,
+            distanceFilter: 5,
           ),
         );
         if (mounted) setState(() {});
@@ -104,24 +112,104 @@ class _SOSScreenState extends State<SOSScreen>
   // GỬI LÊN FIREBASE VÀ CHUYỂN SANG MÀN HÌNH THÀNH CÔNG
   Future<void> _sendEmergencyAlert() async {
     try {
+      if (_currentPosition == null) {
+        await _fetchLocation();
+      }
+
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) {
+        throw Exception('Chưa đăng nhập');
+      }
+
+      final userDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      final userData = userDoc.data() ?? {};
+      final elderName = (userData['name'] ?? 'Ông/Bà').toString();
+      final generatedDeviceId = 'AT-${user.uid.substring(0, 6).toUpperCase()}';
+      final savedDeviceId = (userData['device_id'] ?? '').toString();
+      final canonicalDeviceId = savedDeviceId.isNotEmpty
+          ? savedDeviceId
+          : generatedDeviceId;
+      final alertDeviceIds = <String>{user.uid, canonicalDeviceId};
+      final caregiverIds = _extractCaregiverIds(userData);
+
       DatabaseReference ref = FirebaseDatabase.instance.ref(
-        "sos_alerts/elder_123",
+        "sos_alerts/${user.uid}",
       );
       String locStr = _currentPosition != null
           ? "${_currentPosition!.latitude}, ${_currentPosition!.longitude}"
           : "Chưa xác định";
 
+      final sosEventRef = await FirebaseFirestore.instance
+          .collection('sos_events')
+          .add({
+            'elder_uid': user.uid,
+            'device_id': canonicalDeviceId,
+            'elder_name': elderName,
+            'caregiver_uids': caregiverIds.toList(),
+            'type': 'manual_sos',
+            'status': 'pending',
+            'latitude': _currentPosition?.latitude,
+            'longitude': _currentPosition?.longitude,
+            'location': locStr,
+            'accuracy_meters': _currentPosition?.accuracy,
+            'is_live': _currentPosition != null,
+            'created_at': FieldValue.serverTimestamp(),
+            'updated_at': FieldValue.serverTimestamp(),
+          });
+
       await ref.set({
         "is_emergency": true,
+        "sos_event_id": sosEventRef.id,
+        "elder_uid": user.uid,
+        "elder_name": elderName,
+        "device_id": canonicalDeviceId,
         "location": locStr,
+        "latitude": _currentPosition?.latitude,
+        "longitude": _currentPosition?.longitude,
+        "accuracy_meters": _currentPosition?.accuracy,
         "timestamp": ServerValue.timestamp,
         "address": "Đang cập nhật...",
       });
 
+      await _updateLiveSosLocation(
+        elderUid: user.uid,
+        deviceId: canonicalDeviceId,
+        elderName: elderName,
+        sosEventId: sosEventRef.id,
+        position: _currentPosition,
+      );
+
+      for (final deviceId in alertDeviceIds) {
+        await FirebaseProvider().sendSOSAlert(
+          elderName,
+          deviceId,
+          elderUid: user.uid,
+          sosEventId: sosEventRef.id,
+          latitude: _currentPosition?.latitude,
+          longitude: _currentPosition?.longitude,
+          accuracyMeters: _currentPosition?.accuracy,
+        );
+      }
+
+      _startLiveSosLocationTracking(
+        elderUid: user.uid,
+        deviceId: canonicalDeviceId,
+        elderName: elderName,
+        sosEventId: sosEventRef.id,
+      );
+
       if (!mounted) return;
 
-      // BAY SANG MÀN HÌNH FULL-SCREEN SUCCESS THAY VÌ HIỆN DIALOG
-      Navigator.pushReplacement(
+      setState(() {
+        _isActivated = false;
+        _countdown = 5;
+      });
+
+      // Mo man hinh thanh cong, giu man SOS ben duoi de nut Da hieu quay lai.
+      Navigator.push(
         context,
         MaterialPageRoute(builder: (context) => const SOSSuccessScreen()),
       );
@@ -132,6 +220,133 @@ class _SOSScreenState extends State<SOSScreen>
       ).showSnackBar(const SnackBar(content: Text("Lỗi kết nối mạng!")));
       _cancelSOS();
     }
+  }
+
+  void _startLiveSosLocationTracking({
+    required String elderUid,
+    required String deviceId,
+    required String elderName,
+    required String sosEventId,
+  }) {
+    _liveLocationSubscription?.cancel();
+    _liveLocationStopTimer?.cancel();
+
+    const settings = LocationSettings(
+      accuracy: LocationAccuracy.bestForNavigation,
+      distanceFilter: 5,
+    );
+
+    _liveLocationSubscription =
+        Geolocator.getPositionStream(locationSettings: settings).listen(
+          (position) async {
+            _currentPosition = position;
+            if (mounted) setState(() {});
+            await _updateLiveSosLocation(
+              elderUid: elderUid,
+              deviceId: deviceId,
+              elderName: elderName,
+              sosEventId: sosEventId,
+              position: position,
+            );
+          },
+          onError: (error) {
+            debugPrint('Lỗi cập nhật vị trí SOS realtime: $error');
+          },
+        );
+
+    // Theo doi realtime trong 15 phut sau SOS de tranh ton pin qua lau.
+    _liveLocationStopTimer = Timer(const Duration(minutes: 15), () {
+      _liveLocationSubscription?.cancel();
+      _liveLocationSubscription = null;
+      FirebaseFirestore.instance.collection('locations').doc(deviceId).set({
+        'is_sos_active': false,
+        'sos_stopped_at': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      FirebaseFirestore.instance.collection('sos_events').doc(sosEventId).set({
+        'is_live': false,
+        'live_stopped_at': FieldValue.serverTimestamp(),
+        'updated_at': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    });
+  }
+
+  Future<void> _updateLiveSosLocation({
+    required String elderUid,
+    required String deviceId,
+    required String elderName,
+    required String sosEventId,
+    required Position? position,
+  }) async {
+    if (position == null) return;
+
+    final locationText = '${position.latitude}, ${position.longitude}';
+    final locationData = <String, dynamic>{
+      'device_id': deviceId,
+      'elder_uid': elderUid,
+      'sos_event_id': sosEventId,
+      'elder_name': elderName,
+      'latitude': position.latitude,
+      'longitude': position.longitude,
+      'location': locationText,
+      'accuracy_meters': position.accuracy,
+      'speed_mps': position.speed,
+      'heading': position.heading,
+      'is_sos_active': true,
+      'updated_at': FieldValue.serverTimestamp(),
+      'sos_updated_at': FieldValue.serverTimestamp(),
+    };
+
+    await FirebaseFirestore.instance
+        .collection('locations')
+        .doc(deviceId)
+        .set(locationData, SetOptions(merge: true));
+    await FirebaseFirestore.instance.collection('locations').doc(elderUid).set({
+      ...locationData,
+      'linked_device_id': deviceId,
+    }, SetOptions(merge: true));
+
+    await FirebaseDatabase.instance.ref("sos_alerts/$elderUid").update({
+      "sos_event_id": sosEventId,
+      "elder_uid": elderUid,
+      "elder_name": elderName,
+      "device_id": deviceId,
+      "location": locationText,
+      "latitude": position.latitude,
+      "longitude": position.longitude,
+      "accuracy_meters": position.accuracy,
+      "is_live": true,
+      "updated_at": ServerValue.timestamp,
+    });
+
+    await FirebaseFirestore.instance
+        .collection('sos_events')
+        .doc(sosEventId)
+        .set({
+          'latitude': position.latitude,
+          'longitude': position.longitude,
+          'location': locationText,
+          'accuracy_meters': position.accuracy,
+          'speed_mps': position.speed,
+          'heading': position.heading,
+          'is_live': true,
+          'updated_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+  }
+
+  Set<String> _extractCaregiverIds(Map<String, dynamic> userData) {
+    final result = <String>{};
+    final linkedCarer = userData['linked_carer'];
+    if (linkedCarer is String && linkedCarer.trim().isNotEmpty) {
+      result.add(linkedCarer.trim());
+    }
+    final linkedCarers = userData['linked_carers'];
+    if (linkedCarers is List) {
+      for (final item in linkedCarers) {
+        final value = item.toString().trim();
+        if (value.isNotEmpty) result.add(value);
+      }
+    }
+    return result;
   }
 
   Future<void> _callEmergency() async {

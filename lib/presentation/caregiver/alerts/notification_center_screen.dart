@@ -1,25 +1,90 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import 'package:ungdung_antam/presentation/caregiver/call_history_screen.dart';
 
-class NotificationScreen extends StatelessWidget {
+class NotificationScreen extends StatefulWidget {
   const NotificationScreen({super.key});
 
-  // --- BẢNG MÀU CHUẨN TỪ TAILWIND ---
+  @override
+  State<NotificationScreen> createState() => _NotificationScreenState();
+}
+
+class _NotificationScreenState extends State<NotificationScreen> {
+  String? _elderDeviceId;
+  bool _loading = true;
+
   static const Color kBackground = Color(0xFFF7F9FB);
   static const Color kPrimary = Color(0xFF00385E);
-  static const Color kPrimaryContainer = Color(0xFF025082);
   static const Color kOnSurface = Color(0xFF191C1E);
   static const Color kOnSurfaceVariant = Color(0xFF41474F);
-  static const Color kSecondary = Color(0xFF54615A);
-  static const Color kSecondaryContainer = Color(0xFFD8E6DC);
-  static const Color kOnSecondaryContainer = Color(0xFF5A6760);
-  static const Color kTertiary = Color(0xFF671B00);
-  static const Color kTertiaryContainer = Color(0xFF8E2900);
-  static const Color kTertiaryFixedDim = Color(0xFFFFB59E);
-  static const Color kOnTertiaryFixedVariant = Color(0xFF842500);
   static const Color kSurfaceContainerLow = Color(0xFFF2F4F6);
-  static const Color kSurfaceContainer = Color(0xFFECEEF0);
-  static const Color kSurfaceContainerHighest = Color(0xFFE0E3E5);
+  static const Color kDanger = Color(0xFFBA1A1A);
+  static const Color kWarning = Color(0xFFF57C00);
+  static const Color kSuccess = Color(0xFF00A63E);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLinkedElder();
+  }
+
+  Future<void> _loadLinkedElder() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+
+    final doc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .get();
+    final linked = doc.data()?['linked_elders'] as List?;
+    if (!mounted) return;
+
+    setState(() {
+      _elderDeviceId = linked == null || linked.isEmpty
+          ? null
+          : _normalizeDeviceId(linked.first.toString());
+      _loading = false;
+    });
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>>? _alertsStream() {
+    final deviceId = _elderDeviceId;
+    if (deviceId == null) return null;
+
+    return FirebaseFirestore.instance
+        .collection('alerts')
+        .where('device_id', isEqualTo: deviceId)
+        .limit(80)
+        .snapshots();
+  }
+
+  String _normalizeDeviceId(String rawId) {
+    final value = rawId.trim();
+    if (value.startsWith('AT-')) return value;
+    final seed = value.length >= 6 ? value.substring(0, 6) : value;
+    return 'AT-${seed.toUpperCase()}';
+  }
+
+  DateTime? _readDate(dynamic value) {
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value);
+    return null;
+  }
+
+  Future<void> _markRead(String alertId) async {
+    await FirebaseFirestore.instance.collection('alerts').doc(alertId).update({
+      'isRead': true,
+      'status': 'viewed',
+      'readAt': FieldValue.serverTimestamp(),
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -32,356 +97,135 @@ class NotificationScreen extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: kBackground,
-      appBar: _buildAppBar(context),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.only(
-          left: 20,
-          right: 20,
-          top: 16,
-          bottom: 120,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _buildUrgentSOSCard(),
-            const SizedBox(height: 32),
-            _buildTodaySection(),
-            const SizedBox(height: 32),
-            _buildYesterdaySection(),
-            const SizedBox(height: 32),
-            _buildInsightsGrid(),
-          ],
-        ),
-      ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: kBackground.withValues(alpha: 0.95),
-      elevation: 0,
-      scrolledUnderElevation: 0,
-      automaticallyImplyLeading: false, // Tắt nút quay lại vì đây là Tab chính
-      title: const Text(
-        "Thông báo",
-        style: TextStyle(
-          fontFamily: 'Manrope',
-          fontWeight: FontWeight.bold,
-          fontSize: 24,
-          color: kPrimary,
-          letterSpacing: -0.5,
-        ),
-      ),
-      actions: [
-        IconButton(
-          icon: const Icon(
-            Icons.filter_list_rounded,
+      appBar: AppBar(
+        backgroundColor: kBackground.withValues(alpha: 0.95),
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        automaticallyImplyLeading: false,
+        title: const Text(
+          'Thông báo',
+          style: TextStyle(
+            fontFamily: 'Manrope',
+            fontWeight: FontWeight.bold,
+            fontSize: 24,
             color: kPrimary,
-            size: 28,
           ),
-          onPressed: () {},
         ),
-        const SizedBox(width: 8),
-      ],
+        actions: [
+          IconButton(
+            tooltip: 'Lịch sử cuộc gọi',
+            icon: const Icon(Icons.call_rounded, color: kPrimary),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const CallHistoryScreen()),
+              );
+            },
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator(color: kPrimary))
+          : _elderDeviceId == null
+          ? const Center(child: Text('Chưa liên kết người cao tuổi.'))
+          : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: _alertsStream(),
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(
+                    child: CircularProgressIndicator(color: kPrimary),
+                  );
+                }
+
+                final alerts = [...snapshot.data?.docs ?? []];
+                alerts.sort((a, b) {
+                  final aData = a.data();
+                  final bData = b.data();
+                  final aDate =
+                      _readDate(aData['timestamp'] ?? aData['createdAt']) ??
+                      DateTime.fromMillisecondsSinceEpoch(0);
+                  final bDate =
+                      _readDate(bData['timestamp'] ?? bData['createdAt']) ??
+                      DateTime.fromMillisecondsSinceEpoch(0);
+                  return bDate.compareTo(aDate);
+                });
+                if (alerts.isEmpty) {
+                  return const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text(
+                        'Chưa có thông báo từ cha mẹ. Các cảnh báo SOS, vùng an toàn, thuốc và sức khỏe sẽ hiển thị tại đây.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  );
+                }
+
+                final unread = alerts.where((doc) {
+                  final data = doc.data();
+                  final read = data['isRead'] as bool? ?? false;
+                  final status = (data['status'] ?? '').toString();
+                  return !read && status == 'pending';
+                }).length;
+
+                return ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 120),
+                  itemCount: alerts.length + 1,
+                  itemBuilder: (context, index) {
+                    if (index == 0) {
+                      return _buildHeader(alerts.length, unread);
+                    }
+                    return _buildAlertCard(alerts[index - 1]);
+                  },
+                );
+              },
+            ),
     );
   }
 
-  // --- THẺ CẢNH BÁO KHẨN CẤP ---
-  Widget _buildUrgentSOSCard() {
+  Widget _buildHeader(int total, int unread) {
     return Container(
+      margin: const EdgeInsets.only(bottom: 18),
+      padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
-        color: kTertiaryContainer,
-        borderRadius: BorderRadius.circular(32),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(28),
         boxShadow: [
           BoxShadow(
-            color: kTertiary.withValues(alpha: 0.1),
-            blurRadius: 30,
-            offset: const Offset(0, 10),
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 18,
           ),
         ],
-      ),
-      padding: const EdgeInsets.all(2),
-      child: Container(
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(30),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 56,
-              height: 56,
-              decoration: const BoxDecoration(
-                color: kTertiary,
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.emergency_share_rounded,
-                color: Colors.white,
-                size: 32,
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          "CẢNH BÁO KHẨN CẤP",
-                          style: TextStyle(
-                            color: kTertiary,
-                            fontWeight: FontWeight.w900,
-                            fontSize: 16,
-                            letterSpacing: -0.5,
-                          ),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: kTertiary.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: const Text(
-                          "Ngay bây giờ",
-                          style: TextStyle(
-                            color: kTertiaryContainer,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    "Ông Sơn vừa nhấn nút SOS.",
-                    style: TextStyle(
-                      color: kOnSurface,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 15,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    "Vị trí được xác định tại Phòng Khách. Hệ thống đang kết nối cuộc gọi khẩn cấp.",
-                    style: TextStyle(
-                      color: kOnSurfaceVariant,
-                      fontSize: 13,
-                      height: 1.5,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Container(
-                          height: 48,
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [kTertiary, kTertiaryContainer],
-                            ),
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.transparent,
-                              shadowColor: Colors.transparent,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                            ),
-                            onPressed: () {},
-                            child: const Text(
-                              "Gọi ngay",
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: SizedBox(
-                          height: 48,
-                          child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: kSurfaceContainer,
-                              foregroundColor: kTertiary,
-                              elevation: 0,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                            ),
-                            onPressed: () {},
-                            child: const Text(
-                              "Xem vị trí",
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTodaySection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const Text(
-              "Hôm nay",
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w900,
-                color: kOnSurface,
-              ),
-            ),
-            TextButton(
-              onPressed: () {},
-              child: const Text(
-                "Đánh dấu đã đọc",
-                style: TextStyle(
-                  color: kPrimary,
-                  fontWeight: FontWeight.bold,
-                  decoration: TextDecoration.underline,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        _buildNotificationCard(
-          title: "Quên uống thuốc",
-          time: "10:30",
-          desc: "Liều thuốc huyết áp lúc 10:00 sáng chưa được xác nhận.",
-          icon: Icons.medication_rounded,
-          iconBgColor: kTertiaryFixedDim,
-          iconColor: kOnTertiaryFixedVariant,
-        ),
-        const SizedBox(height: 12),
-        _buildNotificationCard(
-          title: "Báo cáo sức khỏe tuần",
-          time: "08:15",
-          desc: "Báo cáo tổng hợp từ ngày 01/10 - 07/10 đã sẵn sàng để xem.",
-          icon: Icons.assignment_rounded,
-          iconBgColor: const Color(0xFFCFE4FF),
-          iconColor: kPrimary,
-        ),
-      ],
-    );
-  }
-
-  Widget _buildYesterdaySection() {
-    return Opacity(
-      opacity: 0.8,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            "Hôm qua",
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w900,
-              color: kOnSurface,
-            ),
-          ),
-          const SizedBox(height: 12),
-          _buildNotificationCard(
-            title: "Hoạt động bất thường",
-            time: "23:45",
-            desc: "Phát hiện di chuyển tại khu vực bếp vào đêm khuya.",
-            icon: Icons.directions_walk_rounded,
-            iconBgColor: kSurfaceContainerHighest,
-            iconColor: kOnSurfaceVariant,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildNotificationCard({
-    required String title,
-    required String time,
-    required String desc,
-    required IconData icon,
-    required Color iconBgColor,
-    required Color iconColor,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: kSurfaceContainerLow,
-        borderRadius: BorderRadius.circular(24),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: iconBgColor,
-              borderRadius: BorderRadius.circular(16),
+            width: 52,
+            height: 52,
+            decoration: const BoxDecoration(
+              color: Color(0xFFD8E6DC),
+              shape: BoxShape.circle,
             ),
-            child: Icon(icon, color: iconColor),
+            child: const Icon(Icons.notifications_active, color: kPrimary),
           ),
-          const SizedBox(width: 16),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: kOnSurface,
-                        fontSize: 15,
-                      ),
-                    ),
-                    Text(
-                      time,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: kOnSurfaceVariant,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
+                const Text(
+                  'Thông báo từ cha mẹ',
+                  style: TextStyle(
+                    color: kOnSurface,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  desc,
-                  style: const TextStyle(
-                    color: kOnSurfaceVariant,
-                    fontSize: 13,
-                    height: 1.4,
-                  ),
+                  '$total thông báo • $unread chưa đọc',
+                  style: const TextStyle(color: kOnSurfaceVariant),
                 ),
               ],
             ),
@@ -391,62 +235,131 @@ class NotificationScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildInsightsGrid() {
-    return Column(
-      children: [
-        Container(
-          width: double.infinity,
-          height: 180,
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [kPrimary, kPrimaryContainer],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(32),
+  Widget _buildAlertCard(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
+    final data = doc.data();
+    final type = (data['type'] ?? '').toString();
+    final title = (data['title'] ?? _titleForType(type)).toString();
+    final message = (data['message'] ?? _messageForType(data)).toString();
+    final level = (data['level'] ?? '').toString();
+    final read = data['isRead'] as bool? ?? false;
+    final status = (data['status'] ?? '').toString();
+    final isUnread = !read && status == 'pending';
+    final time = _readDate(data['timestamp'] ?? data['createdAt']);
+    final color = _colorForAlert(type, level);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isUnread ? color.withValues(alpha: 0.08) : kSurfaceContainerLow,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: isUnread ? color.withValues(alpha: 0.35) : Colors.transparent,
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CircleAvatar(
+            backgroundColor: color.withValues(alpha: 0.12),
+            child: Icon(_iconForType(type), color: color),
           ),
-          child: Stack(
-            children: [
-              Positioned(
-                top: -20,
-                right: -20,
-                child: Icon(
-                  Icons.analytics_rounded,
-                  size: 120,
-                  color: Colors.white.withValues(alpha: 0.1),
-                ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  const Text(
-                    "Xu hướng sức khỏe",
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: 200,
-                    child: Text(
-                      "Chỉ số nhịp tim tuần này ổn định hơn 15% so với tuần trước.",
-                      style: TextStyle(
-                        color: Colors.blue.shade100,
-                        fontSize: 13,
-                        height: 1.4,
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: const TextStyle(
+                          color: kOnSurface,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
+                    if (isUnread)
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  message,
+                  style: const TextStyle(
+                    color: kOnSurfaceVariant,
+                    fontSize: 13,
+                    height: 1.4,
                   ),
-                ],
-              ),
-            ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Text(
+                      time == null
+                          ? 'Đang cập nhật'
+                          : DateFormat('HH:mm • dd/MM/yyyy').format(time),
+                      style: const TextStyle(
+                        color: kOnSurfaceVariant,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (isUnread)
+                      TextButton(
+                        onPressed: () => _markRead(doc.id),
+                        child: const Text('Đã đọc'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
+  }
+
+  String _titleForType(String type) {
+    if (type == 'SOS_EMERGENCY') return 'Cảnh báo SOS';
+    if (type == 'GEOFENCE_VIOLATION') return 'Ra khỏi vùng an toàn';
+    if (type == 'missed_medication') return 'Quên uống thuốc';
+    if (type == 'health_risk') return 'Cảnh báo sức khỏe';
+    return 'Thông báo từ cha mẹ';
+  }
+
+  String _messageForType(Map<String, dynamic> data) {
+    final elder = (data['elder_name'] ?? 'Người thân').toString();
+    final type = (data['type'] ?? '').toString();
+    if (type == 'SOS_EMERGENCY') return '$elder vừa gửi tín hiệu SOS.';
+    if (type == 'GEOFENCE_VIOLATION') {
+      return '$elder đã đi ra khỏi vùng an toàn.';
+    }
+    return 'Có cập nhật mới cần người con theo dõi.';
+  }
+
+  IconData _iconForType(String type) {
+    if (type == 'SOS_EMERGENCY') return Icons.emergency_share_rounded;
+    if (type == 'GEOFENCE_VIOLATION') return Icons.location_off_rounded;
+    if (type == 'missed_medication') return Icons.medication_rounded;
+    if (type == 'health_risk') return Icons.monitor_heart_rounded;
+    return Icons.notifications_rounded;
+  }
+
+  Color _colorForAlert(String type, String level) {
+    if (type == 'SOS_EMERGENCY' || level == 'emergency') return kDanger;
+    if (type == 'GEOFENCE_VIOLATION' || level == 'danger') return kDanger;
+    if (level == 'warning') return kWarning;
+    return kSuccess;
   }
 }

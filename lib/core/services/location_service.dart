@@ -2,9 +2,20 @@ import 'package:geolocator/geolocator.dart';
 
 class LocationService {
   Future<Position> currentPosition() async {
+    final position = await tryCurrentPosition();
+    if (position == null) {
+      throw Exception('Chua cap quyen vi tri hoac dich vu vi tri dang tat');
+    }
+    return position;
+  }
+
+  Future<Position?> tryCurrentPosition({
+    LocationAccuracy accuracy = LocationAccuracy.high,
+    int distanceFilter = 10,
+  }) async {
     final enabled = await Geolocator.isLocationServiceEnabled();
     if (!enabled) {
-      throw Exception('Dich vu vi tri dang tat');
+      return null;
     }
 
     var permission = await Geolocator.checkPermission();
@@ -13,14 +24,18 @@ class LocationService {
     }
     if (permission == LocationPermission.denied ||
         permission == LocationPermission.deniedForever) {
-      throw Exception('Chua cap quyen vi tri');
+      return null;
     }
 
-    return Geolocator.getCurrentPosition(
-      locationSettings: const LocationSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: 10,
-      ),
-    );
+    try {
+      return await Geolocator.getCurrentPosition(
+        locationSettings: LocationSettings(
+          accuracy: accuracy,
+          distanceFilter: distanceFilter,
+        ),
+      );
+    } catch (_) {
+      return null;
+    }
   }
 }

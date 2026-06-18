@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:ungdung_antam/core/services/firebase_data_service.dart';
+import 'package:ungdung_antam/core/services/location_service.dart';
 
 class SafeZoneScreen extends StatefulWidget {
   const SafeZoneScreen({super.key});
@@ -19,6 +19,7 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
   String? _elderDeviceId;
   bool _isLoading = true;
   final MapController _mapController = MapController();
+  final LocationService _locationService = LocationService();
 
   static const Color kPrimary = Color(0xFF00385E);
   static const Color kSurface = Color(0xFFF7F9FB);
@@ -35,6 +36,7 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
       await _loadExistingSafeZone();
     }
     await _getCurrentLocation();
+    if (!mounted) return;
     setState(() => _isLoading = false);
   }
 
@@ -49,7 +51,9 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
       if (data != null &&
           data['linked_elders'] != null &&
           (data['linked_elders'] as List).isNotEmpty) {
-        _elderDeviceId = data['linked_elders'][0];
+        _elderDeviceId = _normalizeDeviceId(
+          data['linked_elders'][0].toString(),
+        );
       }
     }
   }
@@ -61,22 +65,31 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
         .get();
     if (doc.exists) {
       final data = doc.data()!;
+      final latitude = (data['latitude'] as num?)?.toDouble();
+      final longitude = (data['longitude'] as num?)?.toDouble();
+      final radius = (data['radius'] ?? data['radiusMeters']) as num?;
+      if (latitude == null || longitude == null || radius == null) return;
+      if (!mounted) return;
       setState(() {
-        _center = LatLng(data['latitude'], data['longitude']);
-        _radius = (data['radius'] as num).toDouble();
+        _center = LatLng(latitude, longitude);
+        _radius = radius.toDouble();
       });
-      _mapController.move(_center, 15);
+      _moveMapToCenter();
     }
   }
 
   Future<void> _getCurrentLocation() async {
     try {
-      Position position = await Geolocator.getCurrentPosition();
+      final position = await _locationService.tryCurrentPosition();
+      if (position == null) {
+        debugPrint("Bo qua lay vi tri: chua cap quyen hoac GPS dang tat.");
+        return;
+      }
       if (!mounted) return;
       setState(() {
         if (_elderDeviceId == null || _center.latitude == 10.762622) {
           _center = LatLng(position.latitude, position.longitude);
-          _mapController.move(_center, 15);
+          _moveMapToCenter();
         }
       });
     } catch (e) {
@@ -257,5 +270,23 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
         ],
       ),
     );
+  }
+
+  String _normalizeDeviceId(String rawId) {
+    final value = rawId.trim();
+    if (value.startsWith('AT-')) return value;
+    final seed = value.length >= 6 ? value.substring(0, 6) : value;
+    return 'AT-${seed.toUpperCase()}';
+  }
+
+  void _moveMapToCenter() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      try {
+        _mapController.move(_center, 15);
+      } catch (e) {
+        debugPrint('Bo qua move map: $e');
+      }
+    });
   }
 }

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:ungdung_antam/core/services/database_service.dart';
 import 'package:ungdung_antam/core/services/notification_service.dart';
 
@@ -662,9 +664,16 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
     final scheduleDaily = _frequency == 'Hàng ngày';
 
     try {
+      final deviceId = await _resolveTargetDeviceId();
+      if (deviceId == null) {
+        _showMessage('Chưa xác định được thiết bị cha mẹ để đồng bộ.');
+        return;
+      }
+
       for (final entry in _selectedTimes.asMap().entries) {
         final time = entry.value;
         final medicineId = baseId + entry.key;
+        final timeLabel = _formatTimeForStorage(time);
 
         // Lưu vào SQLite
         await DBService.insertMedicine({
@@ -679,15 +688,45 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
               note, // Nếu DB của bạn chưa có cột 'note', cứ tạm truyền vào nhé
         });
 
+        // Dong bo Firestore de nguoi con va cha me cung xem duoc lich.
+        await FirebaseFirestore.instance.collection('medications').add({
+          'device_id': deviceId,
+          'pill_name': medicineName,
+          'name': medicineName,
+          'dose': dose,
+          'time': timeLabel,
+          'note': note,
+          'frequency': _frequency,
+          'is_daily': scheduleDaily,
+          'is_taken': false,
+          'notify_child': _notifyChild,
+          'loud_alarm': _highVolume,
+          'created_at': FieldValue.serverTimestamp(),
+        });
+
         // Kích hoạt Báo thức Local
         if (scheduleDaily) {
           await NotificationService.scheduleMedicineNotification(
             id: medicineId,
             medicineName: medicineName,
+            dose: dose,
             hour: time.hour,
             minute: time.minute,
           );
         }
+      }
+
+      if (_notifyChild) {
+        await FirebaseFirestore.instance.collection('alerts').add({
+          'device_id': deviceId,
+          'type': 'medication_reminder_configured',
+          'level': 'normal',
+          'title': 'Đã tạo lịch uống thuốc',
+          'message': 'Đã tạo lịch uống $medicineName cho cha mẹ.',
+          'status': 'viewed',
+          'isRead': false,
+          'timestamp': FieldValue.serverTimestamp(),
+        });
       }
 
       if (!mounted) return;
@@ -698,9 +737,7 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
             : 'Đã lưu lịch uống thuốc.',
       );
 
-      // Lùi về 2 màn hình (Quay thẳng về Trang chủ, bỏ qua màn Kết quả AI)
-      int count = 0;
-      Navigator.popUntil(context, (route) => count++ == 2);
+      _returnToHomeAfterSave();
       // ... code lưu database ở trên ...
     } catch (e) {
       // ĐỔI CHỮ "_" THÀNH CHỮ "e"
@@ -714,10 +751,54 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
     }
   }
 
+  Future<String?> _resolveTargetDeviceId() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return null;
+
+    final doc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .get();
+    final data = doc.data() ?? {};
+    final role = (data['role'] ?? '').toString();
+    if (role == 'elder') {
+      return _normalizeDeviceId((data['device_id'] ?? user.uid).toString());
+    }
+
+    final linked = data['linked_elders'] as List?;
+    if (linked != null && linked.isNotEmpty) {
+      return _normalizeDeviceId(linked.first.toString());
+    }
+    return null;
+  }
+
+  String _normalizeDeviceId(String rawId) {
+    final value = rawId.trim().toUpperCase();
+    if (value.startsWith('AT-')) return value;
+    final seed = value.length >= 6 ? value.substring(0, 6) : value;
+    return 'AT-$seed';
+  }
+
+  String _formatTimeForStorage(TimeOfDay time) {
+    final hour = time.hour.toString().padLeft(2, '0');
+    final minute = time.minute.toString().padLeft(2, '0');
+    return '$hour:$minute';
+  }
+
   void _showMessage(String message) {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _returnToHomeAfterSave() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final navigator = Navigator.of(context);
+      if (navigator.canPop()) {
+        navigator.popUntil((route) => route.isFirst);
+      }
+    });
   }
 
   Widget _buildInputField({

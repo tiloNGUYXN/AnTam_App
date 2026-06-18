@@ -689,9 +689,7 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
             : 'Đã lưu lịch uống thuốc.',
       );
 
-      // Thành công thì lùi 2 bước về thẳng Trang Chủ
-      int count = 0;
-      Navigator.popUntil(context, (route) => count++ == 2);
+      _returnToHomeAfterSave();
     } catch (_) {
       if (!mounted) return;
       _showMessage('Chưa thể lưu lịch uống thuốc. Vui lòng thử lại.');
@@ -702,6 +700,16 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _returnToHomeAfterSave() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final navigator = Navigator.of(context);
+      if (navigator.canPop()) {
+        navigator.popUntil((route) => route.isFirst);
+      }
+    });
   }
 
   Widget _buildInputField({

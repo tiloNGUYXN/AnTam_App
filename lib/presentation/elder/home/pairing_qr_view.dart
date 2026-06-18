@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -18,6 +19,8 @@ class QRDisplayScreen extends StatefulWidget {
 class _QRDisplayScreenState extends State<QRDisplayScreen> {
   String _linkingCode = "";
   bool _isLoading = true;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
+  _pairingSubscription;
 
   // --- Bảng màu chuẩn từ Tailwind Config của bạn ---
   static const Color kPrimary = Color(0xFF00385E);
@@ -33,9 +36,15 @@ class _QRDisplayScreenState extends State<QRDisplayScreen> {
     _generateAndSaveCode(); // Vừa vào màn hình là tự động sinh mã ngay
   }
 
-  // --- HÀM TẠO MÃ NGẪU NHIÊN 6 KÝ TỰ ---
+  @override
+  void dispose() {
+    _pairingSubscription?.cancel();
+    super.dispose();
+  }
+
+  // --- HÀM TẠO MÃ NGẪU NHIÊN 6 CHỮ SỐ ---
   String _generateRandomCode() {
-    const chars = 'AT0123456789';
+    const chars = '0123456789';
     Random rnd = Random();
     return String.fromCharCodes(
       Iterable.generate(6, (_) => chars.codeUnitAt(rnd.nextInt(chars.length))),
@@ -51,17 +60,41 @@ class _QRDisplayScreenState extends State<QRDisplayScreen> {
       if (elderId.isEmpty) return;
 
       String newCode = _generateRandomCode();
+      String deviceId = 'AT-${elderId.substring(0, 6).toUpperCase()}';
+
+      final userRef = FirebaseFirestore.instance
+          .collection('users')
+          .doc(elderId);
+      final userSnapshot = await userRef.get();
+      final oldCode = (userSnapshot.data()?['linking_code'] ?? '').toString();
+      if (oldCode.isNotEmpty && oldCode != newCode) {
+        await FirebaseFirestore.instance
+            .collection('active_codes')
+            .doc(oldCode)
+            .delete()
+            .catchError((_) {});
+      }
 
       // 1. Lưu mã vào document của Ông bà trong Firestore
-      await FirebaseFirestore.instance.collection('users').doc(elderId).update({
+      await userRef.set({
+        "device_id": deviceId,
         "linking_code": newCode,
-      });
+        "pairing_status": "waiting",
+        "pairing_code_updated_at": FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
 
       // 2. Tạo collection active_codes để người con quét
       await FirebaseFirestore.instance
           .collection('active_codes')
           .doc(newCode)
-          .set({"elderId": elderId, "createdAt": FieldValue.serverTimestamp()});
+          .set({
+            "elderId": elderId,
+            "deviceId": deviceId,
+            "createdAt": FieldValue.serverTimestamp(),
+            "expiresAt": Timestamp.fromDate(
+              DateTime.now().add(const Duration(minutes: 30)),
+            ),
+          });
 
       if (mounted) {
         setState(() {
@@ -71,7 +104,8 @@ class _QRDisplayScreenState extends State<QRDisplayScreen> {
       }
 
       // 3. Lắng nghe Firestore xem có ai quét chưa
-      FirebaseFirestore.instance
+      _pairingSubscription?.cancel();
+      _pairingSubscription = FirebaseFirestore.instance
           .collection('users')
           .doc(elderId)
           .snapshots()
@@ -206,7 +240,7 @@ class _QRDisplayScreenState extends State<QRDisplayScreen> {
 
             Center(
               child: QrImageView(
-                data: data, // Gắn mã 6 chữ số vào đây để sinh QR
+                data: 'ANTAM_PAIR:$data', // QR payload cho nguoi con quet
                 version: QrVersions.auto,
                 size: 200.0,
                 eyeStyle: const QrEyeStyle(

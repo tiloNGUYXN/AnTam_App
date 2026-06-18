@@ -19,45 +19,85 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
 
   static const Color kPrimary = Color(0xFF00385E);
 
-  // --- HÀM XỬ LÝ LIÊN KẾT BẰNG REALTIME DATABASE ---
+  @override
+  void dispose() {
+    _codeController.dispose();
+    super.dispose();
+  }
+
+  // Xu ly ma tu QR hoac nhap tay.
   Future<void> _processLinking(String inputCode) async {
     if (_isProcessing) return;
+
+    final code = _extractPairingCode(inputCode);
+    if (code == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Mã liên kết không hợp lệ.")),
+      );
+      return;
+    }
+
     setState(() => _isProcessing = true);
 
-    String carerId = FirebaseAuth.instance.currentUser!.uid;
-    String code = inputCode.trim().toUpperCase();
+    final carerId = FirebaseAuth.instance.currentUser!.uid;
 
     try {
-      // 1. Tìm mã trong Firestore
-      DocumentSnapshot codeDoc = await FirebaseFirestore.instance
+      final firestore = FirebaseFirestore.instance;
+
+      // 1. Tim ma trong active_codes.
+      final codeDoc = await firestore
           .collection('active_codes')
           .doc(code)
           .get();
 
       if (codeDoc.exists) {
-        String elderId = codeDoc.get('elderId');
+        final codeData = codeDoc.data() ?? {};
+        final elderId = (codeData['elderId'] ?? '').toString();
+        if (elderId.isEmpty) {
+          throw Exception('Mã liên kết thiếu thông tin cha mẹ');
+        }
 
-        // 2. Thêm ID ông bà vào mảng linked_elders của người con
-        await FirebaseFirestore.instance
-            .collection('users')
-            .doc(carerId)
-            .update({
-              'linked_elders': FieldValue.arrayUnion([elderId]),
-            });
+        final expiresAt = codeData['expiresAt'];
+        if (expiresAt is Timestamp &&
+            expiresAt.toDate().isBefore(DateTime.now())) {
+          await firestore.collection('active_codes').doc(code).delete();
+          throw Exception('Mã liên kết đã hết hạn. Vui lòng tạo mã mới.');
+        }
 
-        // 3. Thêm ID người con vào hồ sơ ông bà
-        await FirebaseFirestore.instance
-            .collection('users')
-            .doc(elderId)
-            .update({'linked_carer': carerId});
+        final elderDoc = await firestore.collection('users').doc(elderId).get();
+        if (!elderDoc.exists) {
+          throw Exception('Không tìm thấy tài khoản cha mẹ');
+        }
 
-        // 4. Xóa mã vừa dùng
-        await FirebaseFirestore.instance
-            .collection('active_codes')
-            .doc(code)
-            .delete();
+        final elderData = elderDoc.data() ?? {};
+        final deviceId = _normalizeDeviceId(
+          (codeData['deviceId'] ?? elderData['device_id'] ?? elderId)
+              .toString(),
+        );
+
+        // 2. Luu device_id vao linked_elders de cac man SOS/geofence/suc khoe dung chung.
+        await firestore.collection('users').doc(carerId).set({
+          'linked_elders': FieldValue.arrayUnion([deviceId]),
+          'linked_elder_uids': FieldValue.arrayUnion([elderId]),
+          'updated_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+
+        // 3. Luu nguoi cham soc vao ho so cha me, giu field cu de man QR biet da ket noi.
+        await firestore.collection('users').doc(elderId).set({
+          'device_id': deviceId,
+          'linked_carer': carerId,
+          'linked_carers': FieldValue.arrayUnion([carerId]),
+          'pairing_status': 'linked',
+          'linked_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+
+        // 4. Xoa ma vua dung de tranh lien ket nham lai.
+        await firestore.collection('active_codes').doc(code).delete();
 
         if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text("Liên kết tài khoản thành công!")),
+          );
           Navigator.pushReplacement(
             context,
             MaterialPageRoute(builder: (context) => const MainCarerLayout()),
@@ -79,6 +119,35 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
     } finally {
       if (mounted) setState(() => _isProcessing = false);
     }
+  }
+
+  String? _extractPairingCode(String rawValue) {
+    final value = rawValue.trim().toUpperCase();
+    if (value.isEmpty) return null;
+
+    if (value.startsWith('ANTAM_PAIR:')) {
+      final code = value.split(':').last.trim();
+      return _isValidPairingCode(code) ? code : null;
+    }
+
+    if (_isValidPairingCode(value)) return value;
+
+    final match = RegExp(
+      r'(?<![A-Z0-9])[A-Z0-9]{6}(?![A-Z0-9])',
+    ).firstMatch(value);
+    final code = match?.group(0);
+    return code != null && _isValidPairingCode(code) ? code : null;
+  }
+
+  bool _isValidPairingCode(String code) {
+    return RegExp(r'^[A-Z0-9]{6}$').hasMatch(code);
+  }
+
+  String _normalizeDeviceId(String rawId) {
+    final value = rawId.trim().toUpperCase();
+    if (value.startsWith('AT-')) return value;
+    final seed = value.length >= 6 ? value.substring(0, 6) : value;
+    return 'AT-$seed';
   }
 
   @override
@@ -172,6 +241,17 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                         controller: _codeController,
                         textCapitalization: TextCapitalization.characters,
                         maxLength: 6,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(
+                            RegExp(r'[a-zA-Z0-9]'),
+                          ),
+                          TextInputFormatter.withFunction((oldValue, newValue) {
+                            return newValue.copyWith(
+                              text: newValue.text.toUpperCase(),
+                              selection: newValue.selection,
+                            );
+                          }),
+                        ],
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           fontSize: 24,

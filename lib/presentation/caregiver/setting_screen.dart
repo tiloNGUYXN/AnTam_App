@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart'; // Đã mở comment để dùng đăng xuất
 import 'package:ungdung_antam/presentation/auth/login_screen.dart';
+import 'package:ungdung_antam/presentation/caregiver/management/sos_contacts_screen.dart';
 import 'package:ungdung_antam/presentation/shared/qr_scanner_screen.dart';
 import 'monitoring/geofencing_setup_screen.dart';
 
@@ -448,7 +449,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   borderRadius: BorderRadius.circular(16),
                 ),
               ),
-              onPressed: () {},
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const EmergencyContactsScreen(),
+                  ),
+                );
+              },
               icon: const Icon(Icons.person_add_rounded),
               label: const Text(
                 "Thêm Người Liên Hệ",
@@ -591,9 +599,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
             onPressed: () async {
-              // Hiển thị vòng tròn load đồng bộ trong khi chờ
+              Navigator.pop(dialogContext);
+              if (!mounted) return;
+
               showDialog(
-                context: dialogContext,
+                context: context,
                 barrierDismissible: false,
                 builder: (loadingContext) => const Center(
                   child: CircularProgressIndicator(
@@ -605,15 +615,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               await FirebaseAuth.instance.signOut();
 
-              if (!dialogContext.mounted) return;
+              if (!mounted) return;
+              Navigator.of(context, rootNavigator: true).pop();
 
-              Navigator.pushAndRemoveUntil(
-                dialogContext,
-                MaterialPageRoute(
-                  builder: (routeContext) => const LoginScreen(),
-                ),
-                (route) => false,
-              );
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                Navigator.pushAndRemoveUntil(
+                  context,
+                  MaterialPageRoute(
+                    builder: (routeContext) => const LoginScreen(),
+                  ),
+                  (route) => false,
+                );
+              });
             },
             child: const Text(
               "Đăng xuất",

@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -7,11 +10,15 @@ import 'package:geolocator/geolocator.dart'; // Import thư viện lấy vị tr
 class SOSMapScreen extends StatefulWidget {
   final double latitude;
   final double longitude;
+  final String? elderDeviceId;
+  final String elderName;
 
   const SOSMapScreen({
     super.key,
     required this.latitude,
     required this.longitude,
+    this.elderDeviceId,
+    this.elderName = 'Ông/Bà',
   });
 
   @override
@@ -22,6 +29,13 @@ class _SOSMapScreenState extends State<SOSMapScreen> {
   late LatLng _elderPosition;
   LatLng? _myRealPosition; // Biến lưu tọa độ thực tế của bạn
   final MapController _mapController = MapController();
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
+  _elderLocationSubscription;
+  DateTime? _elderLocationUpdatedAt;
+  double? _elderAccuracyMeters;
+  bool _isSosLive = false;
+  bool _centeredLiveLocation = false;
+  String? _primaryContactPhone;
 
   @override
   void initState() {
@@ -31,6 +45,80 @@ class _SOSMapScreenState extends State<SOSMapScreen> {
 
     // Gọi hàm lấy vị trí thực tế của bạn (Người con) ngay khi mở map
     _getCurrentRealLocation();
+    _listenToElderRealtimeLocation();
+    _loadPrimaryContactPhone();
+  }
+
+  @override
+  void dispose() {
+    _elderLocationSubscription?.cancel();
+    super.dispose();
+  }
+
+  void _listenToElderRealtimeLocation() {
+    final deviceId = widget.elderDeviceId?.trim();
+    if (deviceId == null || deviceId.isEmpty) return;
+
+    _elderLocationSubscription = FirebaseFirestore.instance
+        .collection('locations')
+        .doc(deviceId)
+        .snapshots()
+        .listen((snapshot) {
+          final data = snapshot.data();
+          if (data == null) return;
+
+          final lat = (data['latitude'] as num?)?.toDouble();
+          final lng = (data['longitude'] as num?)?.toDouble();
+          if (lat == null || lng == null) return;
+
+          final updatedAt = data['sos_updated_at'] ?? data['updated_at'];
+          DateTime? updatedDate;
+          if (updatedAt is Timestamp) {
+            updatedDate = updatedAt.toDate();
+          }
+
+          if (!mounted) return;
+          setState(() {
+            _elderPosition = LatLng(lat, lng);
+            _elderAccuracyMeters = (data['accuracy_meters'] as num?)
+                ?.toDouble();
+            _isSosLive = data['is_sos_active'] as bool? ?? false;
+            _elderLocationUpdatedAt = updatedDate;
+          });
+
+          if (!_centeredLiveLocation) {
+            _centeredLiveLocation = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              try {
+                _mapController.move(_elderPosition, 17);
+              } catch (_) {}
+            });
+          }
+        });
+  }
+
+  Future<void> _loadPrimaryContactPhone() async {
+    final deviceId = widget.elderDeviceId?.trim();
+    if (deviceId == null || deviceId.isEmpty) return;
+
+    final contacts = await FirebaseFirestore.instance
+        .collection('emergency_contacts')
+        .where('device_id', isEqualTo: deviceId)
+        .get();
+    if (contacts.docs.isEmpty || !mounted) return;
+
+    contacts.docs.sort((a, b) {
+      final aPrimary = a.data()['is_primary'] as bool? ?? false;
+      final bPrimary = b.data()['is_primary'] as bool? ?? false;
+      if (aPrimary != bPrimary) return aPrimary ? -1 : 1;
+      return 0;
+    });
+
+    final phone = (contacts.docs.first.data()['phone'] ?? '').toString();
+    if (phone.isNotEmpty && mounted) {
+      setState(() => _primaryContactPhone = phone);
+    }
   }
 
   // --- HÀM LẤY VỊ TRÍ CHÍNH XÁC THỰC TẾ ---
@@ -90,6 +178,19 @@ class _SOSMapScreenState extends State<SOSMapScreen> {
                 urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                 userAgentPackageName: 'com.example.ungdung_antam',
               ),
+              if (_elderAccuracyMeters != null)
+                CircleLayer(
+                  circles: [
+                    CircleMarker(
+                      point: _elderPosition,
+                      radius: _elderAccuracyMeters!.clamp(10, 200).toDouble(),
+                      useRadiusInMeter: true,
+                      color: Colors.red.withValues(alpha: 0.12),
+                      borderColor: Colors.red.withValues(alpha: 0.35),
+                      borderStrokeWidth: 2,
+                    ),
+                  ],
+                ),
               MarkerLayer(
                 markers: [
                   // --- GHIM ĐỎ: VỊ TRÍ ÔNG BÀ ---
@@ -97,12 +198,16 @@ class _SOSMapScreenState extends State<SOSMapScreen> {
                     point: _elderPosition,
                     width: 80,
                     height: 80,
-                    child: const Column(
+                    child: Column(
                       children: [
-                        Icon(Icons.location_on, color: Colors.red, size: 50),
+                        const Icon(
+                          Icons.location_on,
+                          color: Colors.red,
+                          size: 50,
+                        ),
                         Text(
-                          "ÔNG BÀ Ở ĐÂY",
-                          style: TextStyle(
+                          _isSosLive ? "LIVE SOS" : "VỊ TRÍ SOS",
+                          style: const TextStyle(
                             fontWeight: FontWeight.bold,
                             color: Colors.red,
                             fontSize: 12,
@@ -153,7 +258,7 @@ class _SOSMapScreenState extends State<SOSMapScreen> {
                 FloatingActionButton(
                   heroTag: "btn_elder",
                   backgroundColor: Colors.white,
-                  onPressed: () => _mapController.move(_elderPosition, 16.0),
+                  onPressed: () => _mapController.move(_elderPosition, 17.0),
                   child: Icon(Icons.location_on, color: Colors.red.shade700),
                 ),
                 const SizedBox(height: 12),
@@ -223,9 +328,9 @@ class _SOSMapScreenState extends State<SOSMapScreen> {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  const Text(
-                    "Ông/Bà vừa bấm nút SOS. Hãy xem bản đồ để di chuyển đến chỗ ông bà hoặc gọi điện ngay!",
-                    style: TextStyle(fontSize: 14, color: Colors.black87),
+                  Text(
+                    _buildLocationStatusText(),
+                    style: const TextStyle(fontSize: 14, color: Colors.black87),
                   ),
                   const SizedBox(height: 16),
                   SizedBox(
@@ -248,7 +353,8 @@ class _SOSMapScreenState extends State<SOSMapScreen> {
                         ),
                       ),
                       onPressed: () async {
-                        const phoneNumber = '0912345678';
+                        final phoneNumber = _primaryContactPhone ?? '115';
+                        await _logSosCall(phoneNumber);
                         final Uri launchUri = Uri(
                           scheme: 'tel',
                           path: phoneNumber,
@@ -266,5 +372,41 @@ class _SOSMapScreenState extends State<SOSMapScreen> {
         ],
       ),
     );
+  }
+
+  String _buildLocationStatusText() {
+    final accuracyText = _elderAccuracyMeters == null
+        ? ''
+        : ' Độ chính xác khoảng ${_elderAccuracyMeters!.toStringAsFixed(0)}m.';
+    final updatedText = _elderLocationUpdatedAt == null
+        ? ''
+        : ' Cập nhật lúc ${_formatTime(_elderLocationUpdatedAt!)}.';
+    final liveText = _isSosLive
+        ? 'Vị trí đang được cập nhật thời gian thực.'
+        : 'Đang hiển thị vị trí SOS gần nhất.';
+
+    return '${widget.elderName} vừa bấm nút SOS. $liveText$accuracyText$updatedText';
+  }
+
+  String _formatTime(DateTime date) {
+    final hour = date.hour.toString().padLeft(2, '0');
+    final minute = date.minute.toString().padLeft(2, '0');
+    final second = date.second.toString().padLeft(2, '0');
+    return '$hour:$minute:$second';
+  }
+
+  Future<void> _logSosCall(String phoneNumber) async {
+    final deviceId = widget.elderDeviceId?.trim();
+    if (deviceId == null || deviceId.isEmpty) return;
+
+    await FirebaseFirestore.instance.collection('call_logs').add({
+      'device_id': deviceId,
+      'phone': phoneNumber,
+      'contact_name': widget.elderName,
+      'direction': 'outgoing',
+      'status': 'attempted',
+      'source': 'sos_map',
+      'timestamp': FieldValue.serverTimestamp(),
+    });
   }
 }

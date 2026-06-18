@@ -36,6 +36,7 @@ class NotificationService {
     required String medicineName,
     required int hour,
     required int minute,
+    String? dose,
   }) async {
     await initLocalNotifications();
 
@@ -57,7 +58,8 @@ class NotificationService {
     await _localNotifications.zonedSchedule(
       id: id,
       title: 'Den gio uong thuoc',
-      body: 'Vui long uong $medicineName dung gio.',
+      body:
+          'Vui long uong $medicineName${dose == null || dose.isEmpty ? '' : ' - $dose'} dung gio.',
       scheduledDate: scheduled,
       notificationDetails: details,
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
@@ -65,9 +67,100 @@ class NotificationService {
     );
   }
 
+  static Future<void> scheduleAppointmentNotification({
+    required int id,
+    required String title,
+    required DateTime appointmentTime,
+    required Duration before,
+    String? location,
+  }) async {
+    await initLocalNotifications();
+
+    const androidDetails = AndroidNotificationDetails(
+      'appointment_reminder_channel',
+      'Nhac lich kham',
+      channelDescription: 'Nhac lich kham benh cho nguoi cao tuoi',
+      importance: Importance.max,
+      priority: Priority.high,
+      playSound: true,
+    );
+    const darwinDetails = DarwinNotificationDetails();
+    const details = NotificationDetails(
+      android: androidDetails,
+      iOS: darwinDetails,
+    );
+
+    final scheduledDate = appointmentTime.subtract(before);
+    if (scheduledDate.isBefore(DateTime.now())) return;
+
+    await _localNotifications.zonedSchedule(
+      id: id,
+      title: 'Sap den lich kham',
+      body:
+          '$title${location == null || location.isEmpty ? '' : ' tai $location'}',
+      scheduledDate: tz.TZDateTime.from(scheduledDate, tz.local),
+      notificationDetails: details,
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+    );
+  }
+
   static Future<void> cancelNotification(int id) async {
     await initLocalNotifications();
     await _localNotifications.cancel(id: id);
+  }
+
+  static Future<void> syncElderRemindersFromFirestore(String deviceId) async {
+    await initLocalNotifications();
+    final db = FirebaseService.firestore;
+
+    final medicines = await db
+        .collection(AppConstants.medications)
+        .where('device_id', isEqualTo: deviceId)
+        .get();
+    for (final doc in medicines.docs) {
+      final data = doc.data();
+      final time = _parseTime(data['time']);
+      if (time == null) continue;
+      final id = _stableNotificationId('med_${doc.id}');
+      await scheduleMedicineNotification(
+        id: id,
+        medicineName: (data['pill_name'] ?? data['name'] ?? 'thuoc').toString(),
+        dose: (data['dose'] ?? '').toString(),
+        hour: time.$1,
+        minute: time.$2,
+      );
+    }
+
+    final appointments = await db
+        .collection(AppConstants.appointments)
+        .where('device_id', isEqualTo: deviceId)
+        .where('status', isEqualTo: 'upcoming')
+        .get();
+    for (final doc in appointments.docs) {
+      final data = doc.data();
+      final appointmentAt = data['appointment_at'];
+      if (appointmentAt is! Timestamp) continue;
+      final appointmentTime = appointmentAt.toDate();
+      if (appointmentTime.isBefore(DateTime.now())) continue;
+
+      final title = (data['title'] ?? 'Lich kham').toString();
+      final location = (data['location'] ?? '').toString();
+      final baseId = _stableNotificationId('appt_${doc.id}');
+      await scheduleAppointmentNotification(
+        id: baseId,
+        title: title,
+        appointmentTime: appointmentTime,
+        before: const Duration(hours: 24),
+        location: location,
+      );
+      await scheduleAppointmentNotification(
+        id: baseId + 1,
+        title: title,
+        appointmentTime: appointmentTime,
+        before: const Duration(hours: 2),
+        location: location,
+      );
+    }
   }
 
   Future<void> initForUser(String uid) async {
@@ -114,5 +207,26 @@ class NotificationService {
       scheduled = scheduled.add(const Duration(days: 1));
     }
     return scheduled;
+  }
+
+  static (int, int)? _parseTime(dynamic value) {
+    final text = value?.toString().trim();
+    if (text == null || text.isEmpty) return null;
+    final match = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(text);
+    if (match == null) return null;
+    final hour = int.tryParse(match.group(1)!);
+    final minute = int.tryParse(match.group(2)!);
+    if (hour == null || minute == null || hour > 23 || minute > 59) {
+      return null;
+    }
+    return (hour, minute);
+  }
+
+  static int _stableNotificationId(String value) {
+    var hash = 0;
+    for (final codeUnit in value.codeUnits) {
+      hash = (hash * 31 + codeUnit) & 0x7fffffff;
+    }
+    return hash == 0 ? 1 : hash;
   }
 }

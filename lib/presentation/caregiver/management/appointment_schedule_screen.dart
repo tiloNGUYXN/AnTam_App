@@ -1,7 +1,10 @@
 import 'dart:ui';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart'; // Để format ngày tháng
+import 'package:ungdung_antam/core/services/notification_service.dart';
 
 class AppointmentSetupScreen extends StatefulWidget {
   const AppointmentSetupScreen({super.key});
@@ -567,8 +570,7 @@ class _AppointmentSetupScreenState extends State<AppointmentSetupScreen> {
                   ),
                 ),
                 onPressed: () {
-                  // TODO: Xử lý lưu lịch hẹn vào Database
-                  Navigator.pop(context);
+                  _saveAppointment();
                 },
                 icon: const Icon(
                   Icons.event_available_rounded,
@@ -589,5 +591,107 @@ class _AppointmentSetupScreenState extends State<AppointmentSetupScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _saveAppointment() async {
+    final title = _titleController.text.trim();
+    final location = _locationController.text.trim();
+    final notes = _notesController.text.trim();
+
+    if (title.isEmpty) {
+      _showMessage('Vui lòng nhập tiêu đề lịch hẹn.');
+      return;
+    }
+    if (_selectedDate == null || _selectedTime == null) {
+      _showMessage('Vui lòng chọn ngày và giờ hẹn.');
+      return;
+    }
+
+    final deviceId = await _resolveTargetDeviceId();
+    if (deviceId == null) {
+      _showMessage('Chưa liên kết người cao tuổi để tạo lịch khám.');
+      return;
+    }
+
+    final appointmentTime = DateTime(
+      _selectedDate!.year,
+      _selectedDate!.month,
+      _selectedDate!.day,
+      _selectedTime!.hour,
+      _selectedTime!.minute,
+    );
+    final notificationBaseId =
+        appointmentTime.millisecondsSinceEpoch % 2000000000;
+
+    try {
+      await FirebaseFirestore.instance.collection('appointments').add({
+        'device_id': deviceId,
+        'title': title,
+        'location': location,
+        'notes': notes,
+        'appointment_at': Timestamp.fromDate(appointmentTime),
+        'reminder_enabled': _isReminderEnabled,
+        'status': 'upcoming',
+        'created_at': FieldValue.serverTimestamp(),
+      });
+
+      if (_isReminderEnabled) {
+        await NotificationService.scheduleAppointmentNotification(
+          id: notificationBaseId,
+          title: title,
+          appointmentTime: appointmentTime,
+          before: const Duration(hours: 24),
+          location: location,
+        );
+        await NotificationService.scheduleAppointmentNotification(
+          id: notificationBaseId + 1,
+          title: title,
+          appointmentTime: appointmentTime,
+          before: const Duration(hours: 2),
+          location: location,
+        );
+      }
+
+      if (!mounted) return;
+      _showMessage('Đã lưu lịch khám và tạo nhắc nhở.');
+      Navigator.pop(context);
+    } catch (e) {
+      _showMessage('Lỗi lưu lịch khám: $e');
+    }
+  }
+
+  Future<String?> _resolveTargetDeviceId() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return null;
+
+    final doc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .get();
+    final data = doc.data() ?? {};
+    final role = (data['role'] ?? '').toString();
+    if (role == 'elder') {
+      return _normalizeDeviceId((data['device_id'] ?? user.uid).toString());
+    }
+
+    final linked = data['linked_elders'] as List?;
+    if (linked != null && linked.isNotEmpty) {
+      return _normalizeDeviceId(linked.first.toString());
+    }
+    return null;
+  }
+
+  String _normalizeDeviceId(String rawId) {
+    final value = rawId.trim().toUpperCase();
+    if (value.startsWith('AT-')) return value;
+    final seed = value.length >= 6 ? value.substring(0, 6) : value;
+    return 'AT-$seed';
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 }

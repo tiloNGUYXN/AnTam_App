@@ -4,6 +4,8 @@ import 'views/admin_dashboard_view.dart';
 import 'views/user_management_view.dart';
 import 'views/health_data_management_view.dart';
 import 'views/sos_alerts_history_view.dart';
+import 'views/system_logs_view.dart';
+import 'views/data_sync_management_view.dart';
 
 class WebAdminLayout extends StatefulWidget {
   const WebAdminLayout({super.key});
@@ -21,10 +23,8 @@ class _WebAdminLayoutState extends State<WebAdminLayout> {
     const UserManagementView(), // Tab 1: Người dùng & Phân quyền
     const HealthDataManagementView(), // Tab 2: Quản lý Dữ liệu Sức khỏe
     const SOSAlertsHistoryView(), // Tab 3: Lịch sử SOS & Cảnh báo
-    const Center(
-      child: Text("Nhật ký Hệ thống & Thông báo (Đang phát triển)"),
-    ), // Tab 4
-    const Center(child: Text("Cấu hình & Đồng bộ (Đang phát triển)")), // Tab 5
+    const SystemLogsView(), // Tab 4: Nhật ký hệ thống & thông báo
+    const DataSyncManagementView(), // Tab 5: Đồng bộ dữ liệu & FCM
   ];
 
   static const Color kPrimary = Color(0xFF00385E);

@@ -1,6 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:ungdung_antam/presentation/elder/main_elder_layout.dart';
 
 class SOSSuccessScreen extends StatefulWidget {
   const SOSSuccessScreen({super.key});
@@ -119,7 +120,7 @@ class _SOSSuccessScreenState extends State<SOSSuccessScreen>
       centerTitle: true,
       leading: IconButton(
         icon: const Icon(Icons.arrow_back_rounded, color: kPrimary, size: 28),
-        onPressed: () => Navigator.pop(context),
+        onPressed: _returnToSosScreen,
       ),
       title: const Text(
         "Emergency SOS",
@@ -362,11 +363,7 @@ class _SOSSuccessScreenState extends State<SOSSuccessScreen>
                   padding: EdgeInsets.zero,
                 ),
                 // Tạo background gradient cho nút
-                onPressed: () {
-                  // Đóng màn hình Thành công và trở về Trang chủ
-                  Navigator.pop(context);
-                  Navigator.pop(context);
-                },
+                onPressed: _returnToSosScreen,
                 icon: const Icon(
                   Icons.check_circle_rounded,
                   color: Colors.white,
@@ -386,6 +383,23 @@ class _SOSSuccessScreenState extends State<SOSSuccessScreen>
         ),
       ),
     );
+  }
+
+  void _returnToSosScreen() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final navigator = Navigator.of(context);
+      if (navigator.canPop()) {
+        navigator.pop();
+        return;
+      }
+
+      navigator.pushReplacement(
+        MaterialPageRoute(
+          builder: (context) => const MainElderLayout(initialIndex: 3),
+        ),
+      );
+    });
   }
 }
 

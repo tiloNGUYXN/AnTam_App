@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:ungdung_antam/presentation/elder/health/vitals_entry_screen.dart';
 
 class ElderHealthReportScreen extends StatelessWidget {
   const ElderHealthReportScreen({super.key});
@@ -22,6 +23,21 @@ class ElderHealthReportScreen extends StatelessWidget {
         ),
         backgroundColor: kPrimary,
         foregroundColor: Colors.white,
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: kPrimary,
+        foregroundColor: Colors.white,
+        onPressed: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const InputVitalsScreen()),
+          );
+        },
+        icon: const Icon(Icons.add_chart_rounded),
+        label: const Text(
+          'Cập nhật chỉ số',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
       ),
       body: StreamBuilder<QuerySnapshot>(
         stream: FirebaseFirestore.instance
