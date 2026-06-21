@@ -75,16 +75,26 @@ class _LoginScreenState extends State<LoginScreen> {
         if (userDoc.exists && userDoc.data() != null) {
           Map<String, dynamic> userData =
               userDoc.data() as Map<String, dynamic>;
-          String role = userData['role'] ?? 'elder';
+          String role = (userData['role'] ?? 'elder')
+              .toString()
+              .trim()
+              .toLowerCase();
 
           if (!mounted) return;
 
           if (role == 'elder') {
             Get.offAll(() => const MainElderLayout());
-          } else if (role == 'carer') {
+          } else if (role == 'carer' || role == 'caregiver') {
             Get.offAll(() => const MainCarerLayout());
           } else if (role == 'admin') {
             Get.offAll(() => const WebAdminLayout());
+          } else {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text("Vai trò '$role' chưa được hỗ trợ!"),
+                backgroundColor: Colors.orange,
+              ),
+            );
           }
         } else {
           if (!mounted) return;

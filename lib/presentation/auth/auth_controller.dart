@@ -59,14 +59,24 @@ class AuthController extends GetxController {
         if (userDoc.exists && userDoc.data() != null) {
           Map<String, dynamic> userData =
               userDoc.data() as Map<String, dynamic>;
-          String role = userData['role'] ?? 'elder';
+          String role = (userData['role'] ?? 'elder')
+              .toString()
+              .trim()
+              .toLowerCase();
 
           if (role == 'elder') {
             Get.offAllNamed(Routes.ELDER_MAIN);
-          } else if (role == 'carer') {
+          } else if (role == 'carer' || role == 'caregiver') {
             Get.offAllNamed(Routes.CARER_MAIN);
           } else if (role == 'admin') {
             Get.offAllNamed(Routes.ADMIN_DASHBOARD);
+          } else {
+            Get.snackbar(
+              "Lỗi phân quyền",
+              "Vai trò '$role' chưa được hỗ trợ.",
+              backgroundColor: Colors.orange.shade700,
+              colorText: Colors.white,
+            );
           }
         }
       }

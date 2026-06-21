@@ -52,6 +52,12 @@ class SystemLogsView extends StatelessWidget {
             .collection('system_logs')
             .snapshots(),
         builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return _errorState(
+              'Không tải được nhật ký hệ thống.',
+              snapshot.error,
+            );
+          }
           final docs = [...snapshot.data?.docs ?? []];
           docs.sort((a, b) => _sortByTime(b.data(), a.data()));
           if (snapshot.connectionState == ConnectionState.waiting) {
@@ -62,7 +68,7 @@ class SystemLogsView extends StatelessWidget {
           }
           return ListView.separated(
             itemCount: docs.length,
-            separatorBuilder: (_, __) => const Divider(height: 1),
+            separatorBuilder: (_, _) => const Divider(height: 1),
             itemBuilder: (context, index) {
               final data = docs[index].data();
               return _logTile(
@@ -86,6 +92,12 @@ class SystemLogsView extends StatelessWidget {
       child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: FirebaseFirestore.instance.collection('alerts').snapshots(),
         builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return _errorState(
+              'Không tải được thông báo/cảnh báo.',
+              snapshot.error,
+            );
+          }
           final docs = [...snapshot.data?.docs ?? []];
           docs.sort((a, b) => _sortByTime(b.data(), a.data()));
           if (snapshot.connectionState == ConnectionState.waiting) {
@@ -96,7 +108,7 @@ class SystemLogsView extends StatelessWidget {
           }
           return ListView.separated(
             itemCount: docs.length,
-            separatorBuilder: (_, __) => const Divider(height: 1),
+            separatorBuilder: (_, _) => const Divider(height: 1),
             itemBuilder: (context, index) {
               final data = docs[index].data();
               final type = (data['type'] ?? 'notification').toString();
@@ -112,7 +124,7 @@ class SystemLogsView extends StatelessWidget {
                 color: isDanger ? kDanger : Colors.green,
                 title: (data['title'] ?? type).toString(),
                 message: (data['message'] ?? data['location'] ?? '').toString(),
-                time: _readDate(data['timestamp'] ?? data['createdAt']),
+                time: _eventTime(data),
                 trailing: _chip((data['status'] ?? 'pending').toString()),
               );
             },
@@ -193,13 +205,19 @@ class SystemLogsView extends StatelessWidget {
   }
 
   int _sortByTime(Map<String, dynamic> newer, Map<String, dynamic> older) {
-    final a =
-        _readDate(newer['timestamp'] ?? newer['createdAt']) ??
-        DateTime.fromMillisecondsSinceEpoch(0);
-    final b =
-        _readDate(older['timestamp'] ?? older['createdAt']) ??
-        DateTime.fromMillisecondsSinceEpoch(0);
+    final a = _eventTime(newer) ?? DateTime.fromMillisecondsSinceEpoch(0);
+    final b = _eventTime(older) ?? DateTime.fromMillisecondsSinceEpoch(0);
     return a.compareTo(b);
+  }
+
+  DateTime? _eventTime(Map<String, dynamic> data) {
+    return _readDate(
+      data['timestamp'] ??
+          data['createdAt'] ??
+          data['created_at'] ??
+          data['updatedAt'] ??
+          data['updated_at'],
+    );
   }
 
   DateTime? _readDate(dynamic value) {
@@ -207,5 +225,18 @@ class SystemLogsView extends StatelessWidget {
     if (value is DateTime) return value;
     if (value is String) return DateTime.tryParse(value);
     return null;
+  }
+
+  Widget _errorState(String message, Object? error) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(
+          '$message\n$error',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.red),
+        ),
+      ),
+    );
   }
 }

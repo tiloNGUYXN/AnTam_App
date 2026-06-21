@@ -1,7 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -45,7 +44,7 @@ class MyApp extends StatelessWidget {
       ),
 
       // Dieu huong can cu vao role
-      home: kIsWeb ? const WebAdminLayout() : const AppRootGate(),
+      home: const AppRootGate(),
 
       // Dinh nghia tat ca cac tram trong he thong
       getPages: [
@@ -102,7 +101,7 @@ class AppRootGate extends StatelessWidget {
         }
 
         if (authSnapshot.hasData && authSnapshot.data != null) {
-          return FutureBuilder<DocumentSnapshot>(
+          return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
             future: FirebaseFirestore.instance
                 .collection('users')
                 .doc(authSnapshot.data!.uid)
@@ -134,8 +133,11 @@ class AppRootGate extends StatelessWidget {
               }
 
               // Xu ly phan quyen dung
-              final data = roleSnapshot.data!.data() as Map<String, dynamic>?;
-              final role = data?['role'] as String? ?? 'unknown';
+              final data = roleSnapshot.data!.data();
+              final role = (data?['role'] ?? 'unknown')
+                  .toString()
+                  .trim()
+                  .toLowerCase();
               if (role == 'elder') return const MainElderLayout();
               if (role == 'admin') return const WebAdminLayout();
               if (role == 'carer' || role == 'caregiver') {
