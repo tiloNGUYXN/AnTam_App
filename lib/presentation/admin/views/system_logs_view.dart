@@ -62,7 +62,7 @@ class SystemLogsView extends StatelessWidget {
           }
           return ListView.separated(
             itemCount: docs.length,
-            separatorBuilder: (_, __) => const Divider(height: 1),
+            separatorBuilder: (_, _) => const Divider(height: 1),
             itemBuilder: (context, index) {
               final data = docs[index].data();
               return _logTile(
@@ -96,7 +96,7 @@ class SystemLogsView extends StatelessWidget {
           }
           return ListView.separated(
             itemCount: docs.length,
-            separatorBuilder: (_, __) => const Divider(height: 1),
+            separatorBuilder: (_, _) => const Divider(height: 1),
             itemBuilder: (context, index) {
               final data = docs[index].data();
               final type = (data['type'] ?? 'notification').toString();

@@ -45,7 +45,7 @@ class MyApp extends StatelessWidget {
       ),
 
       // Dieu huong can cu vao role
-      home: kIsWeb ? const WebAdminLayout() : const AppRootGate(),
+      home: const AppRootGate(),
 
       // Dinh nghia tat ca cac tram trong he thong
       getPages: [
@@ -102,10 +102,14 @@ class AppRootGate extends StatelessWidget {
         }
 
         if (authSnapshot.hasData && authSnapshot.data != null) {
+          final user = authSnapshot.data!;
+          // Dang ky token FCM va trang thai thiet bi de admin theo doi realtime.
+          NotificationService().initForUser(user.uid);
+
           return FutureBuilder<DocumentSnapshot>(
             future: FirebaseFirestore.instance
                 .collection('users')
-                .doc(authSnapshot.data!.uid)
+                .doc(user.uid)
                 .get(),
             builder: (context, roleSnapshot) {
               if (roleSnapshot.connectionState == ConnectionState.waiting) {
@@ -135,11 +139,33 @@ class AppRootGate extends StatelessWidget {
 
               // Xu ly phan quyen dung
               final data = roleSnapshot.data!.data() as Map<String, dynamic>?;
-              final role = data?['role'] as String? ?? 'unknown';
+              final role = (data?['role'] ?? 'unknown')
+                  .toString()
+                  .trim()
+                  .toLowerCase();
+              final disabled = data?['disabled'] == true;
+
+              if (disabled) {
+                return _buildErrorScreen(
+                  'Tai khoan nay dang bi khoa. Vui long lien he quan tri vien.',
+                );
+              }
+
+              if (kIsWeb) {
+                if (role == 'admin') return const WebAdminLayout();
+                return _buildErrorScreen(
+                  'Trang web quan tri chi danh cho tai khoan admin.',
+                );
+              }
+
               if (role == 'elder') return const MainElderLayout();
-              if (role == 'admin') return const WebAdminLayout();
               if (role == 'carer' || role == 'caregiver') {
                 return const MainCarerLayout();
+              }
+              if (role == 'admin') {
+                return _buildErrorScreen(
+                  'Tai khoan admin vui long truy cap cong quan tri tren web.',
+                );
               }
 
               // Truong hop vai tro la

@@ -104,7 +104,9 @@ class AdminDashboardView extends StatelessWidget {
                     _buildKPICard(
                       title: "Bản ghi sức khỏe",
                       value: healthCount.toString(),
-                      trend: syncCollectionsLoaded ? "Đang đồng bộ" : "Đang tải",
+                      trend: syncCollectionsLoaded
+                          ? "Đang đồng bộ"
+                          : "Đang tải",
                       icon: Icons.sync_rounded,
                       color: const Color(0xFFD8E6DC),
                       valueColor: const Color(0xFF191C1E),
@@ -219,7 +221,9 @@ class AdminDashboardView extends StatelessWidget {
           .snapshots(),
       builder: (context, snapshot) {
         final docs = snapshot.data?.docs ?? [];
-        final taken = docs.where((doc) => doc.data()['status'] == 'taken').length;
+        final taken = docs
+            .where((doc) => doc.data()['status'] == 'taken')
+            .length;
         final total = docs.length;
         final percent = total == 0 ? 0 : ((taken / total) * 100).round();
 
@@ -271,7 +275,6 @@ class AdminDashboardView extends StatelessWidget {
                           style: const TextStyle(color: Colors.grey),
                         ),
                       ],
-                      ),
                     ),
                   ),
                 ),
@@ -321,7 +324,9 @@ class AdminDashboardView extends StatelessWidget {
                   final aDate = _readDate(a.data()['timestamp']);
                   final bDate = _readDate(b.data()['timestamp']);
                   return (bDate ?? DateTime.fromMillisecondsSinceEpoch(0))
-                      .compareTo(aDate ?? DateTime.fromMillisecondsSinceEpoch(0));
+                      .compareTo(
+                        aDate ?? DateTime.fromMillisecondsSinceEpoch(0),
+                      );
                 });
                 if (docs.isEmpty) {
                   return const Center(child: Text('Chưa có cảnh báo.'));

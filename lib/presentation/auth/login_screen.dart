@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:get/get.dart';
 
 // Import các màn hình và layout theo cấu trúc mới (Sử dụng package import đồng bộ)
@@ -79,12 +80,45 @@ class _LoginScreenState extends State<LoginScreen> {
 
           if (!mounted) return;
 
+          role = role.trim().toLowerCase();
+
+          if (kIsWeb && role != 'admin') {
+            await FirebaseAuth.instance.signOut();
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text("Trang web quản trị chỉ dành cho admin."),
+                backgroundColor: Colors.orange,
+              ),
+            );
+            return;
+          }
+
+          if (!kIsWeb && role == 'admin') {
+            await FirebaseAuth.instance.signOut();
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text("Admin vui lòng đăng nhập bằng cổng web."),
+                backgroundColor: Colors.orange,
+              ),
+            );
+            return;
+          }
+
           if (role == 'elder') {
             Get.offAll(() => const MainElderLayout());
-          } else if (role == 'carer') {
+          } else if (role == 'carer' || role == 'caregiver') {
             Get.offAll(() => const MainCarerLayout());
           } else if (role == 'admin') {
             Get.offAll(() => const WebAdminLayout());
+          } else {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text("Vai trò '$role' chưa được hỗ trợ."),
+                backgroundColor: Colors.orange,
+              ),
+            );
           }
         } else {
           if (!mounted) return;

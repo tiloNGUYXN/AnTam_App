@@ -15,7 +15,6 @@ class _UserManagementViewState extends State<UserManagementView> {
   String _keyword = '';
 
   static const Color kPrimary = Color(0xFF00385E);
-  static const Color kDanger = Color(0xFFBA1A1A);
   static const roles = ['elder', 'caregiver', 'admin'];
 
   @override
@@ -86,7 +85,9 @@ class _UserManagementViewState extends State<UserManagementView> {
                     return const Center(child: CircularProgressIndicator());
                   }
 
-                  final users = [...snapshot.data?.docs ?? []];
+                  final users = <QueryDocumentSnapshot<Map<String, dynamic>>>[
+                    ...snapshot.data?.docs ?? [],
+                  ];
                   users.sort((a, b) {
                     final aDate = _readDate(a.data()['created_at']);
                     final bDate = _readDate(b.data()['created_at']);
@@ -106,7 +107,7 @@ class _UserManagementViewState extends State<UserManagementView> {
                   return ListView.separated(
                     padding: const EdgeInsets.all(16),
                     itemCount: filtered.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (context, index) {
                       return _buildUserRow(filtered[index]);
                     },

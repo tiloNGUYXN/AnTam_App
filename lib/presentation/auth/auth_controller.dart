@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:get/get.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -59,11 +60,36 @@ class AuthController extends GetxController {
         if (userDoc.exists && userDoc.data() != null) {
           Map<String, dynamic> userData =
               userDoc.data() as Map<String, dynamic>;
-          String role = userData['role'] ?? 'elder';
+          String role = (userData['role'] ?? 'elder')
+              .toString()
+              .trim()
+              .toLowerCase();
+
+          if (kIsWeb && role != 'admin') {
+            await FirebaseAuth.instance.signOut();
+            Get.snackbar(
+              "Không có quyền",
+              "Trang web quản trị chỉ dành cho admin.",
+              backgroundColor: Colors.orange.shade700,
+              colorText: Colors.white,
+            );
+            return;
+          }
+
+          if (!kIsWeb && role == 'admin') {
+            await FirebaseAuth.instance.signOut();
+            Get.snackbar(
+              "Không có quyền",
+              "Admin vui lòng đăng nhập bằng cổng web.",
+              backgroundColor: Colors.orange.shade700,
+              colorText: Colors.white,
+            );
+            return;
+          }
 
           if (role == 'elder') {
             Get.offAllNamed(Routes.ELDER_MAIN);
-          } else if (role == 'carer') {
+          } else if (role == 'carer' || role == 'caregiver') {
             Get.offAllNamed(Routes.CARER_MAIN);
           } else if (role == 'admin') {
             Get.offAllNamed(Routes.ADMIN_DASHBOARD);

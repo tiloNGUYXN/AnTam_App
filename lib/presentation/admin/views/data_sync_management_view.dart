@@ -81,7 +81,7 @@ class DataSyncManagementView extends StatelessWidget {
           Expanded(
             child: ListView.separated(
               itemCount: collections.length,
-              separatorBuilder: (_, __) => const Divider(height: 1),
+              separatorBuilder: (_, _) => const Divider(height: 1),
               itemBuilder: (context, index) {
                 final name = collections[index];
                 return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
@@ -161,7 +161,7 @@ class DataSyncManagementView extends StatelessWidget {
                 }
                 return ListView.separated(
                   itemCount: devices.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (context, index) {
                     final data = devices[index].data();
                     final token = (data['fcmToken'] ?? '').toString();
@@ -206,7 +206,7 @@ class DataSyncManagementView extends StatelessWidget {
         children: [
           const Row(
             children: [
-              Icon(Icons.outgoing_mail_rounded, color: kPrimary),
+              Icon(Icons.send_rounded, color: kPrimary),
               SizedBox(width: 10),
               Text(
                 'Hàng đợi thông báo đẩy',
@@ -233,7 +233,7 @@ class DataSyncManagementView extends StatelessWidget {
                 return ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: alerts.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 12),
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
                   itemBuilder: (context, index) {
                     final doc = alerts[index];
                     final data = doc.data();
