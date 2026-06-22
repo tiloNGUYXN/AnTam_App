@@ -6,7 +6,9 @@ import 'package:intl/intl.dart';
 import 'package:ungdung_antam/core/services/firebase_data_service.dart';
 
 class HistoryScreen extends StatefulWidget {
-  const HistoryScreen({super.key});
+  const HistoryScreen({super.key, this.embeddedInTab = false});
+
+  final bool embeddedInTab;
 
   @override
   State<HistoryScreen> createState() => _HistoryScreenState();
@@ -72,10 +74,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ),
         ),
         iconTheme: const IconThemeData(color: kPrimary),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.pop(context),
-        ),
+        automaticallyImplyLeading: !widget.embeddedInTab,
+        leading: widget.embeddedInTab
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.arrow_back),
+                onPressed: () => Navigator.maybePop(context),
+              ),
         actions: [
           IconButton(
             icon: const Icon(Icons.calendar_month_outlined),

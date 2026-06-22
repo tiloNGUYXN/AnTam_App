@@ -10,16 +10,20 @@ class DataSyncManagementView extends StatelessWidget {
     'users',
     'families',
     'health_metrics',
+    'health_records',
     'medications',
     'medication_history',
+    'medication_logs',
     'appointments',
     'sos_events',
     'locations',
     'safe_zones',
     'alerts',
     'devices',
+    'active_codes',
     'family_photos',
     'call_logs',
+    'emergency_contacts',
   ];
 
   @override
@@ -90,6 +94,26 @@ class DataSyncManagementView extends StatelessWidget {
                       .limit(500)
                       .snapshots(),
                   builder: (context, snapshot) {
+                    if (snapshot.hasError) {
+                      return ListTile(
+                        dense: true,
+                        leading: const Icon(
+                          Icons.error_outline,
+                          color: Colors.red,
+                        ),
+                        title: Text(
+                          name,
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        trailing: const Text(
+                          'Lỗi',
+                          style: TextStyle(
+                            color: Colors.red,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      );
+                    }
                     final count = snapshot.data?.docs.length;
                     return ListTile(
                       dense: true,
@@ -144,10 +168,22 @@ class DataSyncManagementView extends StatelessWidget {
                   .collection('devices')
                   .snapshots(),
               builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return _errorState(
+                    'Không tải được thiết bị FCM.',
+                    snapshot.error,
+                  );
+                }
                 final devices = [...snapshot.data?.docs ?? []];
                 devices.sort((a, b) {
-                  final aDate = _readDate(a.data()['updatedAt']);
-                  final bDate = _readDate(b.data()['updatedAt']);
+                  final aData = a.data();
+                  final bData = b.data();
+                  final aDate = _readDate(
+                    aData['updatedAt'] ?? aData['updated_at'],
+                  );
+                  final bDate = _readDate(
+                    bData['updatedAt'] ?? bData['updated_at'],
+                  );
                   return (bDate ?? DateTime.fromMillisecondsSinceEpoch(0))
                       .compareTo(
                         aDate ?? DateTime.fromMillisecondsSinceEpoch(0),
@@ -206,7 +242,11 @@ class DataSyncManagementView extends StatelessWidget {
         children: [
           const Row(
             children: [
+<<<<<<< HEAD
               Icon(Icons.send_rounded, color: kPrimary),
+=======
+              Icon(Icons.outbox_rounded, color: kPrimary),
+>>>>>>> 4e6dc0b8b7a57444a5d12973bfb7b750f7203f2e
               SizedBox(width: 10),
               Text(
                 'Hàng đợi thông báo đẩy',
@@ -226,6 +266,12 @@ class DataSyncManagementView extends StatelessWidget {
                   .where('status', isEqualTo: 'pending')
                   .snapshots(),
               builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return _errorState(
+                    'Không tải được hàng đợi thông báo.',
+                    snapshot.error,
+                  );
+                }
                 final alerts = snapshot.data?.docs ?? [];
                 if (alerts.isEmpty) {
                   return const Center(child: Text('Không có alert pending.'));
@@ -313,6 +359,19 @@ class DataSyncManagementView extends StatelessWidget {
       child: Text(
         text,
         style: const TextStyle(color: kPrimary, fontWeight: FontWeight.bold),
+      ),
+    );
+  }
+
+  Widget _errorState(String message, Object? error) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(
+          '$message\n$error',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.red),
+        ),
       ),
     );
   }

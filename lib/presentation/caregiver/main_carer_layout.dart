@@ -17,12 +17,15 @@ class MainCarerLayout extends StatefulWidget {
 
 class _MainCarerLayoutState extends State<MainCarerLayout> {
   int _currentIndex = 0;
+  DateTime? _lastBackPressed;
 
   // Sử dụng đúng tên Class đã được khai báo trong các file
   final List<Widget> _screens = [
     const CarerDashboardScreen(), // Dashboard
     const HealthDiagnosisScreen(), // AI Analytics (Tên class trong ai_health_diagnostic_report.dart)
-    const HistoryScreen(), // Medication History (Tên class trong medication_history_screen.dart)
+    const HistoryScreen(
+      embeddedInTab: true,
+    ), // Medication History (Tên class trong medication_history_screen.dart)
     const NotificationScreen(), // Alerts (Tên class trong notification_center_screen.dart)
     const SettingsScreen(), // Settings
   ];
@@ -32,68 +35,78 @@ class _MainCarerLayoutState extends State<MainCarerLayout> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF7F9FB),
-      body: IndexedStack(index: _currentIndex, children: _screens),
-      extendBody: true,
-      bottomNavigationBar: _buildModernBottomNav(),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _handleBackPressed();
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF7F9FB),
+        body: IndexedStack(index: _currentIndex, children: _screens),
+        extendBody: true,
+        bottomNavigationBar: _buildModernBottomNav(),
+      ),
     );
   }
 
   Widget _buildModernBottomNav() {
-    return Container(
-      height: 95,
-      padding: const EdgeInsets.only(left: 10, right: 10, bottom: 15),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.08),
-            blurRadius: 30,
-            offset: const Offset(0, -10),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          Expanded(
-            child: _buildNavItem(
-              icon: Icons.home_rounded,
-              label: "Home",
-              index: 0,
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      child: Container(
+        height: 76,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(26),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.08),
+              blurRadius: 24,
+              offset: const Offset(0, -8),
             ),
-          ),
-          Expanded(
-            child: _buildNavItem(
-              icon: Icons.analytics_rounded,
-              label: "Analytic",
-              index: 1,
+          ],
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: _buildNavItem(
+                icon: Icons.home_rounded,
+                label: "Nhà",
+                index: 0,
+              ),
             ),
-          ),
-          Expanded(
-            child: _buildNavItem(
-              icon: Icons.history_rounded,
-              label: "History",
-              index: 2,
+            Expanded(
+              child: _buildNavItem(
+                icon: Icons.analytics_rounded,
+                label: "AI",
+                index: 1,
+              ),
             ),
-          ),
-          Expanded(
-            child: _buildNavItem(
-              icon: Icons.notifications_active_rounded,
-              label: "SOS",
-              index: 3,
+            Expanded(
+              child: _buildNavItem(
+                icon: Icons.history_rounded,
+                label: "Thuốc",
+                index: 2,
+              ),
             ),
-          ),
-          Expanded(
-            child: _buildNavItem(
-              icon: Icons.person_rounded,
-              label: "Setting",
-              index: 4,
+            Expanded(
+              child: _buildNavItem(
+                icon: Icons.notifications_active_rounded,
+                label: "SOS",
+                index: 3,
+              ),
             ),
-          ),
-        ],
+            Expanded(
+              child: _buildNavItem(
+                icon: Icons.person_rounded,
+                label: "Cài đặt",
+                index: 4,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -112,23 +125,25 @@ class _MainCarerLayoutState extends State<MainCarerLayout> {
       },
       behavior: HitTestBehavior.opaque,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        duration: const Duration(milliseconds: 220),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
         decoration: BoxDecoration(
           color: isSelected ? kPrimary : Colors.transparent,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(18),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, color: isSelected ? Colors.white : kInactive, size: 26),
+            Icon(icon, color: isSelected ? Colors.white : kInactive, size: 24),
             const SizedBox(height: 4),
             Text(
               label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontFamily: 'Manrope',
-                fontSize: 10,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
                 color: isSelected ? Colors.white : kInactive,
               ),
             ),
@@ -136,5 +151,30 @@ class _MainCarerLayoutState extends State<MainCarerLayout> {
         ),
       ),
     );
+  }
+
+  void _handleBackPressed() {
+    if (_currentIndex != 0) {
+      setState(() => _currentIndex = 0);
+      return;
+    }
+
+    final now = DateTime.now();
+    if (_lastBackPressed == null ||
+        now.difference(_lastBackPressed!) > const Duration(seconds: 2)) {
+      _lastBackPressed = now;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Nhấn Back lần nữa để thoát ứng dụng.'),
+            behavior: SnackBarBehavior.floating,
+            duration: Duration(seconds: 2),
+          ),
+        );
+      return;
+    }
+
+    SystemNavigator.pop();
   }
 }

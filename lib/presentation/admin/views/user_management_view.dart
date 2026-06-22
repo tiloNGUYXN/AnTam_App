@@ -84,13 +84,29 @@ class _UserManagementViewState extends State<UserManagementView> {
                   if (snapshot.connectionState == ConnectionState.waiting) {
                     return const Center(child: CircularProgressIndicator());
                   }
+                  if (snapshot.hasError) {
+                    return _buildErrorState(snapshot.error);
+                  }
 
+<<<<<<< HEAD
                   final users = <QueryDocumentSnapshot<Map<String, dynamic>>>[
                     ...snapshot.data?.docs ?? [],
                   ];
+=======
+                  final users =
+                      (snapshot.data?.docs ??
+                              <QueryDocumentSnapshot<Map<String, dynamic>>>[])
+                          .toList();
+>>>>>>> 4e6dc0b8b7a57444a5d12973bfb7b750f7203f2e
                   users.sort((a, b) {
-                    final aDate = _readDate(a.data()['created_at']);
-                    final bDate = _readDate(b.data()['created_at']);
+                    final aData = a.data();
+                    final bData = b.data();
+                    final aDate = _readDate(
+                      aData['created_at'] ?? aData['createdAt'],
+                    );
+                    final bDate = _readDate(
+                      bData['created_at'] ?? bData['createdAt'],
+                    );
                     return (bDate ?? DateTime.fromMillisecondsSinceEpoch(0))
                         .compareTo(
                           aDate ?? DateTime.fromMillisecondsSinceEpoch(0),
@@ -153,7 +169,7 @@ class _UserManagementViewState extends State<UserManagementView> {
     final role = _normalizeRole((data['role'] ?? 'elder').toString());
     final disabled = data['disabled'] as bool? ?? false;
     final deviceId = (data['device_id'] ?? '').toString();
-    final createdAt = _readDate(data['created_at']);
+    final createdAt = _readDate(data['created_at'] ?? data['createdAt']);
 
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -302,6 +318,19 @@ class _UserManagementViewState extends State<UserManagementView> {
       child: Text(
         label,
         style: TextStyle(color: color, fontWeight: FontWeight.bold),
+      ),
+    );
+  }
+
+  Widget _buildErrorState(Object? error) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Text(
+          'Không tải được danh sách người dùng.\n$error',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.red),
+        ),
       ),
     );
   }

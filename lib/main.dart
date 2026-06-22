@@ -1,7 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -102,11 +101,15 @@ class AppRootGate extends StatelessWidget {
         }
 
         if (authSnapshot.hasData && authSnapshot.data != null) {
+<<<<<<< HEAD
           final user = authSnapshot.data!;
           // Dang ky token FCM va trang thai thiet bi de admin theo doi realtime.
           NotificationService().initForUser(user.uid);
 
           return FutureBuilder<DocumentSnapshot>(
+=======
+          return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+>>>>>>> 4e6dc0b8b7a57444a5d12973bfb7b750f7203f2e
             future: FirebaseFirestore.instance
                 .collection('users')
                 .doc(user.uid)
@@ -138,11 +141,16 @@ class AppRootGate extends StatelessWidget {
               }
 
               // Xu ly phan quyen dung
+<<<<<<< HEAD
               final data = roleSnapshot.data!.data() as Map<String, dynamic>?;
+=======
+              final data = roleSnapshot.data!.data();
+>>>>>>> 4e6dc0b8b7a57444a5d12973bfb7b750f7203f2e
               final role = (data?['role'] ?? 'unknown')
                   .toString()
                   .trim()
                   .toLowerCase();
+<<<<<<< HEAD
               final disabled = data?['disabled'] == true;
 
               if (disabled) {
@@ -158,6 +166,8 @@ class AppRootGate extends StatelessWidget {
                 );
               }
 
+=======
+>>>>>>> 4e6dc0b8b7a57444a5d12973bfb7b750f7203f2e
               if (role == 'elder') return const MainElderLayout();
               if (role == 'carer' || role == 'caregiver') {
                 return const MainCarerLayout();
