@@ -110,7 +110,19 @@ class _InputVitalsScreenState extends State<InputVitalsScreen> {
         attachments.add(attachment.toFirestore(url));
       }
 
-      final generatedDeviceId = 'AT-${user.uid.substring(0, 6).toUpperCase()}';
+      final userDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      final userData = userDoc.data() ?? {};
+      final generatedDeviceId = _normalizeDeviceId(
+        (userData['device_id'] ?? user.uid).toString(),
+      );
+      if ((userData['device_id'] ?? '').toString().isEmpty) {
+        await userDoc.reference.set({
+          'device_id': generatedDeviceId,
+        }, SetOptions(merge: true));
+      }
       await recordRef.set({
         'device_id': generatedDeviceId,
         'elder_uid': user.uid,
@@ -1128,6 +1140,13 @@ class _InputVitalsScreenState extends State<InputVitalsScreen> {
   int _toInt(String value) => int.parse(value.trim());
 
   double _toDouble(String value) => double.parse(value.trim());
+
+  String _normalizeDeviceId(String rawId) {
+    final value = rawId.trim();
+    if (value.startsWith('AT-')) return value;
+    final seed = value.length >= 6 ? value.substring(0, 6) : value;
+    return 'AT-${seed.toUpperCase()}';
+  }
 
   void _showSnack(String title, String message) {
     ScaffoldMessenger.of(context).showSnackBar(

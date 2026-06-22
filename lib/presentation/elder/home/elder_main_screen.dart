@@ -9,6 +9,7 @@ import 'package:get/get.dart';
 // --- IMPORT CÁC MÀN HÌNH THEO CẤU TRÚC MỚI ---
 import 'package:ungdung_antam/core/services/location_service.dart';
 import 'package:ungdung_antam/core/services/notification_service.dart';
+import 'package:ungdung_antam/core/routes/app_routes.dart';
 import 'package:ungdung_antam/presentation/elder/reminders/medication_schedule_view.dart';
 import 'package:ungdung_antam/presentation/shared/ai/medicine_scanner/medicine_recognition_view.dart';
 import 'package:ungdung_antam/presentation/shared/ai/chatbot/assistant_chatbot_view.dart';
@@ -354,6 +355,15 @@ class _ElderHomeScreenState extends State<ElderHomeScreen> {
               bgColor: kCard3,
               iconColor: Colors.orange.shade800,
               onTap: () => Get.to(() => const ChatbotScreen()),
+            ),
+            const SizedBox(height: 20),
+            _buildFeatureCard(
+              title: "Mã Liên Kết",
+              subtitle: "Mở mã QR để người thân kết nối",
+              icon: Icons.qr_code_2_rounded,
+              bgColor: const Color(0xFFE8F6FF),
+              iconColor: kPrimary,
+              onTap: () => Get.toNamed(Routes.ELDER_QR_DISPLAY),
             ),
             const SizedBox(height: 20),
             _buildFeatureCard(

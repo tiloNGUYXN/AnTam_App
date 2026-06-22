@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -15,6 +16,7 @@ import 'package:ungdung_antam/presentation/auth/forgot_password_screen.dart';
 import 'package:ungdung_antam/presentation/auth/login_screen.dart';
 import 'package:ungdung_antam/presentation/auth/onboarding_screen.dart';
 import 'package:ungdung_antam/presentation/auth/register_screen.dart';
+import 'package:ungdung_antam/presentation/elder/home/pairing_qr_view.dart';
 import 'package:ungdung_antam/presentation/caregiver/main_carer_layout.dart';
 import 'package:ungdung_antam/presentation/elder/main_elder_layout.dart';
 import 'package:ungdung_antam/presentation/shared/ai/chatbot/assistant_chatbot_view.dart';
@@ -61,6 +63,11 @@ class MyApp extends StatelessWidget {
 
         // Cong chinh Cha me
         GetPage(name: Routes.ELDER_MAIN, page: () => const MainElderLayout()),
+        GetPage(
+          name: Routes.ELDER_QR_DISPLAY,
+          page: () => const QRDisplayScreen(),
+        ),
+        GetPage(name: '/elder-qr', page: () => const QRDisplayScreen()),
 
         // Cong chinh Admin
         GetPage(

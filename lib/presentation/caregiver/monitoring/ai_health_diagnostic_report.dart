@@ -63,7 +63,28 @@ class _HealthDiagnosisScreenState extends State<HealthDiagnosisScreen> {
           .collection('users')
           .doc(user.uid)
           .get();
-      final linked = userDoc.data()?['linked_elders'];
+      final data = userDoc.data() ?? {};
+      final role = (data['role'] ?? '').toString();
+      final linked = data['linked_elders'];
+      final linkedUids = data['linked_elder_uids'];
+
+      if (role == 'elder') {
+        final deviceId = _normalizeDeviceId(
+          (data['device_id'] ?? user.uid).toString(),
+        );
+        if ((data['device_id'] ?? '').toString().isEmpty) {
+          await userDoc.reference.set({
+            'device_id': deviceId,
+          }, SetOptions(merge: true));
+        }
+        if (!mounted) return;
+        setState(() {
+          _linkedElderId = user.uid;
+          _recordDeviceId = deviceId;
+          _isLoadingLink = false;
+        });
+        return;
+      }
 
       if (linked is List && linked.isNotEmpty) {
         final linkedId = linked.first.toString();
@@ -71,6 +92,15 @@ class _HealthDiagnosisScreenState extends State<HealthDiagnosisScreen> {
         setState(() {
           _linkedElderId = linkedId;
           _recordDeviceId = _normalizeDeviceId(linkedId);
+          _isLoadingLink = false;
+        });
+      } else if (linkedUids is List && linkedUids.isNotEmpty) {
+        final elderUid = linkedUids.first.toString();
+        final deviceId = await _loadDeviceIdFromElderUid(elderUid);
+        if (!mounted) return;
+        setState(() {
+          _linkedElderId = elderUid;
+          _recordDeviceId = deviceId;
           _isLoadingLink = false;
         });
       } else {
@@ -87,8 +117,6 @@ class _HealthDiagnosisScreenState extends State<HealthDiagnosisScreen> {
     return FirebaseFirestore.instance
         .collection('health_metrics')
         .where('device_id', isEqualTo: _recordDeviceId)
-        .orderBy('timestamp', descending: true)
-        .limit(20)
         .snapshots();
   }
 
@@ -139,9 +167,10 @@ class _HealthDiagnosisScreenState extends State<HealthDiagnosisScreen> {
           );
         }
 
-        final records =
-            snapshot.data?.docs.map((doc) => doc.data()).toList() ??
-            <Map<String, dynamic>>[];
+        final records = _sortRecords(
+          snapshot.data?.docs.map((doc) => doc.data()).toList() ??
+              <Map<String, dynamic>>[],
+        ).take(20).toList();
 
         if (records.isEmpty) {
           return _buildStateMessage(
@@ -1230,6 +1259,26 @@ Yeu cau:
     if (value.startsWith('AT-')) return value;
     final seed = value.length >= 6 ? value.substring(0, 6) : value;
     return 'AT-${seed.toUpperCase()}';
+  }
+
+  Future<String?> _loadDeviceIdFromElderUid(String elderUid) async {
+    final elderDoc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(elderUid)
+        .get();
+    final data = elderDoc.data();
+    if (data == null) return _normalizeDeviceId(elderUid);
+    return _normalizeDeviceId((data['device_id'] ?? elderUid).toString());
+  }
+
+  List<Map<String, dynamic>> _sortRecords(List<Map<String, dynamic>> records) {
+    final sorted = [...records];
+    sorted.sort((a, b) {
+      final aDate = _dateFromMap(a) ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final bDate = _dateFromMap(b) ?? DateTime.fromMillisecondsSinceEpoch(0);
+      return bDate.compareTo(aDate);
+    });
+    return sorted;
   }
 
   String _formatNumber(double value) {

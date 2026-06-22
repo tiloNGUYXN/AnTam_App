@@ -30,7 +30,9 @@ class AuthController extends GetxController {
       return;
     }
 
-    final emailToLogin = rawInput.contains('@') ? rawInput : '$rawInput@antam.com';
+    final emailToLogin = rawInput.contains('@')
+        ? rawInput
+        : '$rawInput@antam.com';
 
     try {
       isLoading.value = true;

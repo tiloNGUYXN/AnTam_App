@@ -73,28 +73,28 @@ class _MainCarerLayoutState extends State<MainCarerLayout> {
             Expanded(
               child: _buildNavItem(
                 icon: Icons.home_rounded,
-                label: "Nhà",
+                label: "Trang chủ",
                 index: 0,
               ),
             ),
             Expanded(
               child: _buildNavItem(
                 icon: Icons.analytics_rounded,
-                label: "AI",
+                label: "Báo cáo",
                 index: 1,
               ),
             ),
             Expanded(
               child: _buildNavItem(
                 icon: Icons.history_rounded,
-                label: "Thuốc",
+                label: "Lịch thuốc",
                 index: 2,
               ),
             ),
             Expanded(
               child: _buildNavItem(
                 icon: Icons.notifications_active_rounded,
-                label: "SOS",
+                label: "Cảnh báo",
                 index: 3,
               ),
             ),
@@ -126,7 +126,10 @@ class _MainCarerLayoutState extends State<MainCarerLayout> {
       behavior: HitTestBehavior.opaque,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 220),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+        width: double.infinity,
+        height: 60,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 7),
         decoration: BoxDecoration(
           color: isSelected ? kPrimary : Colors.transparent,
           borderRadius: BorderRadius.circular(18),
@@ -138,11 +141,12 @@ class _MainCarerLayoutState extends State<MainCarerLayout> {
             const SizedBox(height: 4),
             Text(
               label,
+              textAlign: TextAlign.center,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontFamily: 'Manrope',
-                fontSize: 10.5,
+                fontSize: 10,
                 fontWeight: FontWeight.w800,
                 color: isSelected ? Colors.white : kInactive,
               ),

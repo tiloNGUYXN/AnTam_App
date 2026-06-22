@@ -81,18 +81,21 @@ class _RegisterScreenState extends State<RegisterScreen> {
             password: password,
           );
 
+      final uid = credential.user!.uid;
+      final deviceId = _selectedRole == 'elder'
+          ? 'AT-${uid.substring(0, 6).toUpperCase()}'
+          : null;
+
       // Lưu thông tin kèm theo VAI TRÒ (Role) đã chọn
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(credential.user!.uid)
-          .set({
-            'name': name,
-            'phone': phone,
-            'email': emailToRegister,
-            'role': _selectedRole, // Lưu giá trị động từ Dropdown
-            'linked_elders': [],
-            'created_at': FieldValue.serverTimestamp(),
-          });
+      await FirebaseFirestore.instance.collection('users').doc(uid).set({
+        'name': name,
+        'phone': phone,
+        'email': emailToRegister,
+        'role': _selectedRole, // Lưu giá trị động từ Dropdown
+        'device_id': deviceId,
+        'linked_elders': [],
+        'created_at': FieldValue.serverTimestamp(),
+      });
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

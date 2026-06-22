@@ -1,6 +1,9 @@
-import 'dart:ui';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import 'package:ungdung_antam/core/services/notification_service.dart';
 
 class ElderScheduleScreen extends StatefulWidget {
   const ElderScheduleScreen({super.key});
@@ -10,20 +13,66 @@ class ElderScheduleScreen extends StatefulWidget {
 }
 
 class _ElderScheduleScreenState extends State<ElderScheduleScreen> {
-  // --- BẢNG MÀU CHUẨN TỪ HTML TAILWIND ---
   static const Color kBackground = Color(0xFFF7F9FB);
   static const Color kPrimary = Color(0xFF00385E);
-  static const Color kPrimaryContainer = Color(0xFF025082);
-  static const Color kPrimaryFixed = Color(0xFFCFE4FF);
-  static const Color kOnPrimary = Color(0xFFFFFFFF);
-  static const Color kSurfaceContainerLowest = Color(0xFFFFFFFF);
-  static const Color kSurfaceContainerLow = Color(0xFFF2F4F6);
-  static const Color kOnSurface = Color(0xFF191C1E);
-  static const Color kOnSurfaceVariant = Color(0xFF41474F);
-  static const Color kTertiaryFixed = Color(0xFFFFDBD0);
-  static const Color kOnTertiaryFixedVariant = Color(0xFF842500);
-  static const Color kSecondaryContainer = Color(0xFFD8E6DC);
-  static const Color kOutlineVariant = Color(0xFFC1C7D0);
+  static const Color kSurface = Color(0xFFFFFFFF);
+  static const Color kWarningBg = Color(0xFFFFF3E0);
+  static const Color kWarning = Color(0xFFB45309);
+
+  String? _deviceId;
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDeviceId();
+  }
+
+  Future<void> _loadDeviceId() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      if (mounted) setState(() => _isLoading = false);
+      return;
+    }
+
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      final data = doc.data() ?? {};
+      final deviceId = _normalizeDeviceId(
+        (data['device_id'] ?? user.uid).toString(),
+      );
+      if ((data['device_id'] ?? '').toString().isEmpty) {
+        await doc.reference.set({
+          'device_id': deviceId,
+        }, SetOptions(merge: true));
+      }
+      await NotificationService.syncElderRemindersFromFirestore(deviceId);
+      if (!mounted) return;
+      setState(() {
+        _deviceId = deviceId;
+        _isLoading = false;
+      });
+    } catch (e) {
+      debugPrint('Lỗi tải lịch khám: $e');
+      if (!mounted) return;
+      setState(() {
+        _deviceId = _normalizeDeviceId(user.uid);
+        _isLoading = false;
+      });
+    }
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>>? _appointmentsStream() {
+    final deviceId = _deviceId;
+    if (deviceId == null) return null;
+    return FirebaseFirestore.instance
+        .collection('appointments')
+        .where('device_id', isEqualTo: deviceId)
+        .snapshots();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -36,487 +85,242 @@ class _ElderScheduleScreenState extends State<ElderScheduleScreen> {
 
     return Scaffold(
       backgroundColor: kBackground,
-      appBar: _buildAppBar(),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.only(
-          left: 16,
-          right: 16,
-          top: 24,
-          bottom: 120,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _buildUrgentReminderCard(),
-            const SizedBox(height: 32),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8),
-              child: Text(
-                "Lịch uống thuốc hôm nay",
-                style: TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.bold,
-                  color: kPrimary,
-                ),
-              ),
-            ),
-            const SizedBox(height: 24),
-            _buildScheduleList(),
-          ],
+      appBar: AppBar(
+        backgroundColor: kBackground,
+        elevation: 0,
+        iconTheme: const IconThemeData(color: kPrimary),
+        title: const Text(
+          'Lịch khám bệnh',
+          style: TextStyle(color: kPrimary, fontWeight: FontWeight.w900),
         ),
       ),
-      extendBody: true, // Để nội dung chìm dưới thanh BottomNav trong suốt
-      bottomNavigationBar: _buildGlassBottomNav(),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: kPrimary))
+          : _deviceId == null
+          ? const Center(child: Text('Chưa xác định được thiết bị.'))
+          : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: _appointmentsStream(),
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(
+                    child: CircularProgressIndicator(color: kPrimary),
+                  );
+                }
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        'Không tải được lịch khám: ${snapshot.error}',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  );
+                }
+
+                final appointments = [...snapshot.data?.docs ?? []]
+                  ..sort((a, b) {
+                    final aDate =
+                        _readDate(a.data()['appointment_at']) ??
+                        DateTime.fromMillisecondsSinceEpoch(0);
+                    final bDate =
+                        _readDate(b.data()['appointment_at']) ??
+                        DateTime.fromMillisecondsSinceEpoch(0);
+                    return aDate.compareTo(bDate);
+                  });
+
+                final upcoming = appointments.where((doc) {
+                  final data = doc.data();
+                  final status = (data['status'] ?? 'upcoming').toString();
+                  final date = _readDate(data['appointment_at']);
+                  return status != 'cancelled' &&
+                      date != null &&
+                      date.isAfter(
+                        DateTime.now().subtract(const Duration(days: 1)),
+                      );
+                }).toList();
+
+                if (upcoming.isEmpty) {
+                  return _buildEmptyState();
+                }
+
+                return ListView(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 120),
+                  children: [
+                    _buildNextAppointmentBanner(upcoming.first.data()),
+                    const SizedBox(height: 22),
+                    const Text(
+                      'Tất cả lịch sắp tới',
+                      style: TextStyle(
+                        color: kPrimary,
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    ...upcoming.map((doc) => _buildAppointmentCard(doc)),
+                  ],
+                );
+              },
+            ),
     );
   }
 
-  PreferredSizeWidget _buildAppBar() {
-    return AppBar(
-      backgroundColor: kSurfaceContainerLow,
-      elevation: 0,
-      toolbarHeight: 80,
-      titleSpacing: 24,
-      title: Row(
+  Widget _buildNextAppointmentBanner(Map<String, dynamic> data) {
+    final date = _readDate(data['appointment_at']);
+    final title = (data['title'] ?? 'Lịch khám').toString();
+    final location = (data['location'] ?? 'Chưa có địa điểm').toString();
+    final dateText = date == null
+        ? 'Đang cập nhật'
+        : DateFormat('HH:mm - dd/MM/yyyy').format(date);
+
+    return Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: kWarningBg,
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: const Color(0xFFFFB74D)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
+            width: 58,
+            height: 58,
+            decoration: const BoxDecoration(
+              color: Color(0xFFFFDBB5),
               shape: BoxShape.circle,
-              border: Border.all(color: Colors.white, width: 3),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.1),
-                  blurRadius: 10,
-                ),
-              ],
             ),
-            child: const CircleAvatar(
-              backgroundImage: NetworkImage('https://i.pravatar.cc/150?img=5'),
+            child: const Icon(
+              Icons.local_hospital_rounded,
+              color: kWarning,
+              size: 32,
             ),
           ),
           const SizedBox(width: 16),
-          const Text(
-            "An Tâm Cha Mẹ",
-            style: TextStyle(
-              fontFamily: 'Manrope',
-              fontWeight: FontWeight.w900,
-              fontSize: 22,
-              color: kPrimary,
-              letterSpacing: -0.5,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Lịch khám gần nhất',
+                  style: TextStyle(
+                    color: kWarning,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: kPrimary,
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  dateText,
+                  style: const TextStyle(
+                    color: Color(0xFF842500),
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(location, style: const TextStyle(fontSize: 15)),
+              ],
             ),
           ),
         ],
       ),
-      actions: [
-        Container(
-          margin: const EdgeInsets.only(right: 24),
-          width: 56,
-          height: 56,
-          decoration: const BoxDecoration(
-            color: Colors.transparent,
-            shape: BoxShape.circle,
-          ),
-          child: IconButton(
-            icon: const Icon(Icons.settings_rounded, color: kPrimary, size: 32),
-            onPressed: () {},
-          ),
-        ),
-      ],
     );
   }
 
-  // --- THẺ NHẮC NHỞ KHẨN CẤP SIÊU TO ---
-  Widget _buildUrgentReminderCard() {
+  Widget _buildAppointmentCard(
+    QueryDocumentSnapshot<Map<String, dynamic>> doc,
+  ) {
+    final data = doc.data();
+    final title = (data['title'] ?? 'Lịch khám').toString();
+    final location = (data['location'] ?? 'Chưa có địa điểm').toString();
+    final notes = (data['notes'] ?? '').toString();
+    final date = _readDate(data['appointment_at']);
+    final dateText = date == null
+        ? 'Đang cập nhật'
+        : DateFormat('HH:mm - dd/MM/yyyy').format(date);
+
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(24),
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: kSurfaceContainerLow,
-        borderRadius: BorderRadius.circular(32),
-        boxShadow: [
-          BoxShadow(
-            color: kPrimary.withValues(alpha: 0.06),
-            blurRadius: 30,
-            offset: const Offset(0, 8),
-          ),
-        ],
+        color: kSurface,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: Colors.black12),
       ),
-      child: Stack(
-        clipBehavior: Clip.none,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Hiệu ứng trang trí mờ ở góc phải
-          Positioned(
-            top: -40,
-            right: -40,
-            child: Container(
-              width: 160,
-              height: 160,
-              decoration: BoxDecoration(
-                color: kSecondaryContainer.withValues(alpha: 0.5),
-                shape: BoxShape.circle,
-              ),
-            ),
-          ),
-          Positioned(
-            top: -40,
-            right: -40,
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-              child: Container(
-                width: 160,
-                height: 160,
-                color: Colors.transparent,
-              ),
-            ),
-          ),
-
-          // Nội dung chính
-          Column(
-            children: [
-              // Tag Trạng thái
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: kTertiaryFixed,
-                  borderRadius: BorderRadius.circular(30),
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.alarm_rounded,
-                      color: kOnTertiaryFixedVariant,
-                      size: 20,
-                    ),
-                    SizedBox(width: 8),
-                    Text(
-                      "ĐẾN GIỜ UỐNG THUỐC",
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14,
-                        color: kOnTertiaryFixedVariant,
-                        letterSpacing: 1.0,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 24),
-
-              // Giờ siêu to
-              const Text(
-                "08:00",
-                style: TextStyle(
-                  fontSize: 72,
-                  fontWeight: FontWeight.w900,
-                  color: kPrimary,
-                  height: 1.0,
-                  letterSpacing: -2,
-                ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                "Sáng nay",
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w600,
-                  color: kOnSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 24),
-
-              // Khối thông tin thuốc
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  color: kSurfaceContainerLowest,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: Column(
-                  children: [
-                    Container(
-                      width: 64,
-                      height: 64,
-                      decoration: const BoxDecoration(
-                        color: kPrimaryFixed,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.medication_rounded,
-                        color: kPrimary,
-                        size: 36,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    const Text(
-                      "Thuốc Huyết áp",
-                      style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.bold,
-                        color: kPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      "1 viên - Sau khi ăn sáng",
-                      style: TextStyle(fontSize: 18, color: kOnSurfaceVariant),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 32),
-
-              // Nút xác nhận khổng lồ
-              Container(
-                width: double.infinity,
-                height: 80,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [kPrimary, kPrimaryContainer],
-                  ),
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: [
-                    BoxShadow(
-                      color: kPrimary.withValues(alpha: 0.2),
-                      blurRadius: 20,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.transparent,
-                    shadowColor: Colors.transparent,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(24),
-                    ),
-                  ),
-                  icon: const Icon(
-                    Icons.check_circle_rounded,
-                    color: kOnPrimary,
-                    size: 36,
-                  ),
-                  label: const Text(
-                    "XÁC NHẬN ĐÃ UỐNG",
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                      color: kOnPrimary,
-                    ),
-                  ),
-                  onPressed: () {
-                    // TODO: Xử lý cập nhật trạng thái lên Firebase
-                  },
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  // --- DANH SÁCH LỊCH TRÌNH TIẾP THEO ---
-  Widget _buildScheduleList() {
-    return Column(
-      children: [
-        _buildScheduleItem(
-          time: "12:00",
-          title: "Thuốc Bổ não",
-          desc: "1 viên - Sau ăn trưa",
-          showTimeline: true,
-        ),
-        const SizedBox(height: 16),
-        _buildScheduleItem(
-          time: "18:00",
-          title: "Thuốc Tiểu đường",
-          desc: "1 viên - Trước ăn tối 30p",
-          showTimeline: false,
-        ),
-      ],
-    );
-  }
-
-  Widget _buildScheduleItem({
-    required String time,
-    required String title,
-    required String desc,
-    required bool showTimeline,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: kSurfaceContainerLow,
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          // Đường kẻ dọc (Timeline)
-          if (showTimeline)
-            Positioned(
-              left: 28,
-              top: 60,
-              bottom: -36,
-              child: Container(
-                width: 2,
-                color: kOutlineVariant.withValues(alpha: 0.3),
-              ),
-            ),
-
-          Row(
-            children: [
-              // Vòng tròn giờ
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: kSurfaceContainerLowest,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: kOutlineVariant.withValues(alpha: 0.2),
-                    width: 2,
+          const Icon(Icons.event_available_rounded, color: kPrimary, size: 34),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: kPrimary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
                   ),
                 ),
-                child: Center(
-                  child: Text(
-                    time,
+                const SizedBox(height: 6),
+                Text(dateText, style: const TextStyle(fontSize: 15)),
+                const SizedBox(height: 4),
+                Text(location, style: const TextStyle(color: Colors.black87)),
+                if (notes.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    notes,
                     style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                      color: kOnSurface,
+                      color: Colors.black54,
+                      fontStyle: FontStyle.italic,
                     ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 20),
-
-              // Thông tin
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: kPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      desc,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        color: kOnSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              // Icon lịch
-              const Icon(
-                Icons.schedule_rounded,
-                color: kOutlineVariant,
-                size: 32,
-              ),
-            ],
+                ],
+              ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  // --- THANH ĐIỀU HƯỚNG ĐÁY (GLASSMORPHISM) ---
-  Widget _buildGlassBottomNav() {
-    return ClipRRect(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: Container(
-          height: 100,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.8),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.06),
-                blurRadius: 40,
-                offset: const Offset(0, -4),
-              ),
-            ],
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              _buildNavItem(
-                icon: Icons.home_rounded,
-                label: "Trang chủ",
-                isSelected: false,
-              ),
-              _buildNavItem(
-                icon: Icons.medication_rounded,
-                label: "Lịch thuốc",
-                isSelected: true,
-              ), // Đang chọn
-              _buildNavItem(
-                icon: Icons.notifications_rounded,
-                label: "Nhắc nhở",
-                isSelected: false,
-              ),
-              _buildNavItem(
-                icon: Icons.emergency_rounded,
-                label: "Hỗ trợ",
-                isSelected: false,
-              ),
-            ],
-          ),
+  Widget _buildEmptyState() {
+    return const Center(
+      child: Padding(
+        padding: EdgeInsets.all(28),
+        child: Text(
+          'Chưa có lịch khám sắp tới. Người thân có thể tạo lịch khám từ ứng dụng người con.',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 17, color: Colors.black54),
         ),
       ),
     );
   }
 
-  Widget _buildNavItem({
-    required IconData icon,
-    required String label,
-    required bool isSelected,
-  }) {
-    return GestureDetector(
-      onTap: () {},
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-        decoration: BoxDecoration(
-          color: isSelected ? kPrimaryContainer : Colors.transparent,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              color: isSelected ? Colors.white : const Color(0xFF54615A),
-              size: 28,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontFamily: 'Manrope',
-                fontSize: 13,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                color: isSelected ? Colors.white : const Color(0xFF54615A),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  DateTime? _readDate(dynamic value) {
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value);
+    return null;
+  }
+
+  String _normalizeDeviceId(String rawId) {
+    final value = rawId.trim().toUpperCase();
+    if (value.startsWith('AT-')) return value;
+    final seed = value.length >= 6 ? value.substring(0, 6) : value;
+    return 'AT-$seed';
   }
 }

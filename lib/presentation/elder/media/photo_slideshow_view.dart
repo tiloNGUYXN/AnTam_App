@@ -23,13 +23,38 @@ class _PhotoSlideshowScreenState extends State<PhotoSlideshowScreen> {
     _loadDeviceId();
   }
 
-  void _loadDeviceId() {
+  Future<void> _loadDeviceId() async {
     final user = FirebaseAuth.instance.currentUser;
-    if (user != null) {
-      setState(() {
-        _elderDeviceId = 'AT-${user.uid.substring(0, 6).toUpperCase()}';
-      });
+    if (user == null) return;
+
+    final doc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .get();
+    final data = doc.data();
+    if (data == null || !mounted) return;
+
+    String? deviceId;
+    if ((data['role'] ?? '').toString() == 'elder') {
+      deviceId = _normalizeDeviceId((data['device_id'] ?? user.uid).toString());
+      if ((data['device_id'] ?? '').toString().isEmpty) {
+        await doc.reference.set({
+          'device_id': deviceId,
+        }, SetOptions(merge: true));
+      }
+    } else {
+      final linked = data['linked_elders'] as List?;
+      final linkedUids = data['linked_elder_uids'] as List?;
+      if (linked != null && linked.isNotEmpty) {
+        deviceId = _normalizeDeviceId(linked.first.toString());
+      }
+      if (deviceId == null && linkedUids != null && linkedUids.isNotEmpty) {
+        deviceId = await _loadDeviceIdFromElderUid(linkedUids.first.toString());
+      }
     }
+
+    if (!mounted) return;
+    setState(() => _elderDeviceId = deviceId);
   }
 
   void _startTimer(int totalPages) {
@@ -61,12 +86,35 @@ class _PhotoSlideshowScreenState extends State<PhotoSlideshowScreen> {
       final bDue = _isMemoryDue(bData);
       if (aDue != bDue) return aDue ? -1 : 1;
       final aDate =
-          _readDate(aData['date']) ?? DateTime.fromMillisecondsSinceEpoch(0);
+          _readDate(aData['date']) ??
+          _readDate(aData['created_at']) ??
+          _readDate(aData['created_at_client']) ??
+          DateTime.fromMillisecondsSinceEpoch(0);
       final bDate =
-          _readDate(bData['date']) ?? DateTime.fromMillisecondsSinceEpoch(0);
+          _readDate(bData['date']) ??
+          _readDate(bData['created_at']) ??
+          _readDate(bData['created_at_client']) ??
+          DateTime.fromMillisecondsSinceEpoch(0);
       return bDate.compareTo(aDate);
     });
     return sorted;
+  }
+
+  String _normalizeDeviceId(String rawId) {
+    final value = rawId.trim();
+    if (value.startsWith('AT-')) return value;
+    final seed = value.length >= 6 ? value.substring(0, 6) : value;
+    return 'AT-${seed.toUpperCase()}';
+  }
+
+  Future<String?> _loadDeviceIdFromElderUid(String elderUid) async {
+    final elderDoc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(elderUid)
+        .get();
+    final data = elderDoc.data();
+    if (data == null) return null;
+    return _normalizeDeviceId((data['device_id'] ?? elderUid).toString());
   }
 
   bool _isMemoryDue(Map<String, dynamic> data) {
@@ -106,6 +154,19 @@ class _PhotoSlideshowScreenState extends State<PhotoSlideshowScreen> {
                   .where('device_id', isEqualTo: _elderDeviceId)
                   .snapshots(),
               builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        'Không tải được ảnh: ${snapshot.error}',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  );
+                }
+
                 if (!snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }

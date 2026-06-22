@@ -4,7 +4,6 @@ import 'package:latlong2/latlong.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:ungdung_antam/core/services/firebase_data_service.dart';
-import 'package:ungdung_antam/core/services/location_service.dart';
 
 class SafeZoneScreen extends StatefulWidget {
   const SafeZoneScreen({super.key});
@@ -17,13 +16,15 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
   LatLng _center = const LatLng(10.762622, 106.660172); // Mặc định TP.HCM
   double _radius = 500.0; // Mặc định 500m
   String? _elderDeviceId;
+  String? _elderUid;
   bool _isLoading = true;
   bool _isLocating = false;
   bool _hasSavedZone = false;
+  bool _usingElderLocation = false;
   double? _currentAccuracyMeters;
-  String _locationMessage = 'Chạm bản đồ hoặc dùng GPS để chọn tâm vùng.';
+  String _locationMessage =
+      'Chạm bản đồ hoặc lấy vị trí hiện tại từ máy cha mẹ.';
   final MapController _mapController = MapController();
-  final LocationService _locationService = LocationService();
 
   static const Color kPrimary = Color(0xFF00385E);
   static const Color kSurface = Color(0xFFF7F9FB);
@@ -39,7 +40,9 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
     if (_elderDeviceId != null) {
       await _loadExistingSafeZone();
     }
-    await _getCurrentLocation();
+    if (!_hasSavedZone) {
+      await _loadElderCurrentLocation();
+    }
     if (!mounted) return;
     setState(() => _isLoading = false);
   }
@@ -58,6 +61,10 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
         _elderDeviceId = _normalizeDeviceId(
           data['linked_elders'][0].toString(),
         );
+        final linkedUids = data['linked_elder_uids'];
+        if (linkedUids is List && linkedUids.isNotEmpty) {
+          _elderUid = linkedUids.first.toString();
+        }
       }
     }
   }
@@ -86,47 +93,103 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
     }
   }
 
-  Future<void> _getCurrentLocation({bool forceUse = false}) async {
+  Future<void> _loadElderCurrentLocation({bool forceUse = false}) async {
     if (_isLocating) return;
+    final deviceId = _elderDeviceId;
+    if (deviceId == null) {
+      if (mounted) {
+        setState(() {
+          _locationMessage = 'Chưa liên kết thiết bị cha mẹ.';
+        });
+      }
+      return;
+    }
+
     if (mounted) {
       setState(() {
         _isLocating = true;
-        _locationMessage = 'Đang lấy GPS chính xác...';
+        _locationMessage = 'Đang lấy vị trí mới nhất từ máy cha mẹ...';
       });
     }
     try {
-      final position = await _locationService.tryBestCurrentPosition(
-        samples: 4,
-        desiredAccuracyMeters: 25,
-      );
-      if (position == null) {
-        debugPrint("Bo qua lay vi tri: chua cap quyen hoac GPS dang tat.");
+      final locationData = await _readElderLocation(deviceId);
+      if (locationData == null) {
         if (mounted) {
           setState(() {
             _locationMessage =
-                'Không lấy được GPS. Hãy bật định vị và cấp quyền vị trí.';
+                'Chưa có vị trí từ máy cha mẹ. Hãy mở app cha mẹ và bật quyền định vị.';
           });
         }
         return;
       }
+
+      final latitude = (locationData['latitude'] as num?)?.toDouble();
+      final longitude = (locationData['longitude'] as num?)?.toDouble();
+      final accuracy = (locationData['accuracy_meters'] as num?)?.toDouble();
+      final updatedAt = _readDate(
+        locationData['updated_at'] ??
+            locationData['updatedAt'] ??
+            locationData['sos_updated_at'],
+      );
+      if (latitude == null || longitude == null) {
+        if (mounted) {
+          setState(() {
+            _locationMessage =
+                'Dữ liệu vị trí cha mẹ chưa hợp lệ. Vui lòng thử lại.';
+          });
+        }
+        return;
+      }
+
       if (!mounted) return;
       setState(() {
         if (forceUse || !_hasSavedZone) {
-          _center = LatLng(position.latitude, position.longitude);
+          _center = LatLng(latitude, longitude);
           _moveMapToCenter();
+          _usingElderLocation = true;
         }
-        _currentAccuracyMeters = position.accuracy;
+        _currentAccuracyMeters = accuracy;
+        final accuracyText = accuracy == null
+            ? ''
+            : ' Sai số khoảng ${accuracy.toStringAsFixed(0)}m.';
+        final updatedText = updatedAt == null
+            ? ''
+            : ' Cập nhật lúc ${_formatTime(updatedAt)}.';
         _locationMessage =
-            'GPS sai số khoảng ${position.accuracy.toStringAsFixed(0)}m.';
+            'Đã lấy vị trí từ máy cha mẹ.$accuracyText$updatedText';
       });
     } catch (e) {
       debugPrint("Lỗi lấy vị trí: $e");
       if (mounted) {
-        setState(() => _locationMessage = 'Lỗi lấy vị trí: $e');
+        setState(() => _locationMessage = 'Lỗi lấy vị trí cha mẹ: $e');
       }
     } finally {
       if (mounted) setState(() => _isLocating = false);
     }
+  }
+
+  Future<Map<String, dynamic>?> _readElderLocation(String deviceId) async {
+    final firestore = FirebaseFirestore.instance;
+
+    final byDevice = await firestore
+        .collection('locations')
+        .doc(deviceId)
+        .get();
+    if (byDevice.exists && byDevice.data() != null) return byDevice.data();
+
+    final elderUid = _elderUid;
+    if (elderUid != null && elderUid.isNotEmpty) {
+      final byUid = await firestore.collection('locations').doc(elderUid).get();
+      if (byUid.exists && byUid.data() != null) return byUid.data();
+    }
+
+    final query = await firestore
+        .collection('locations')
+        .where('device_id', isEqualTo: deviceId)
+        .limit(1)
+        .get();
+    if (query.docs.isNotEmpty) return query.docs.first.data();
+    return null;
   }
 
   void _saveSafeZone() async {
@@ -146,7 +209,7 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
         radius: _radius,
         address: "Vùng an toàn đã thiết lập",
         accuracyMeters: _currentAccuracyMeters,
-        source: _currentAccuracyMeters == null ? 'manual_map' : 'gps_best',
+        source: _usingElderLocation ? 'elder_live_location' : 'manual_map',
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -193,6 +256,7 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
                       setState(() {
                         _center = point;
                         _currentAccuracyMeters = null;
+                        _usingElderLocation = false;
                         _locationMessage = 'Đã chọn tâm thủ công trên bản đồ.';
                       });
                     },
@@ -201,7 +265,7 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
                     TileLayer(
                       urlTemplate:
                           'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                      userAgentPackageName: 'com.example.app',
+                      userAgentPackageName: 'com.example.ungdung_antam',
                     ),
                     CircleLayer(
                       circles: [
@@ -321,7 +385,7 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
               ),
               onPressed: _isLocating
                   ? null
-                  : () => _getCurrentLocation(forceUse: true),
+                  : () => _loadElderCurrentLocation(forceUse: true),
               icon: _isLocating
                   ? const SizedBox(
                       width: 18,
@@ -330,7 +394,7 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
                     )
                   : const Icon(Icons.my_location_rounded),
               label: Text(
-                _isLocating ? "ĐANG LẤY VỊ TRÍ..." : "DÙNG VỊ TRÍ HIỆN TẠI",
+                _isLocating ? "ĐANG LẤY VỊ TRÍ..." : "LẤY VỊ TRÍ CHA MẸ",
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
@@ -377,5 +441,18 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
         debugPrint('Bo qua move map: $e');
       }
     });
+  }
+
+  DateTime? _readDate(dynamic value) {
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value);
+    return null;
+  }
+
+  String _formatTime(DateTime value) {
+    final hour = value.hour.toString().padLeft(2, '0');
+    final minute = value.minute.toString().padLeft(2, '0');
+    return '$hour:$minute';
   }
 }
