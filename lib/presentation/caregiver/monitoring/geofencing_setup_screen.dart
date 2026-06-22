@@ -18,6 +18,10 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
   double _radius = 500.0; // Mặc định 500m
   String? _elderDeviceId;
   bool _isLoading = true;
+  bool _isLocating = false;
+  bool _hasSavedZone = false;
+  double? _currentAccuracyMeters;
+  String _locationMessage = 'Chạm bản đồ hoặc dùng GPS để chọn tâm vùng.';
   final MapController _mapController = MapController();
   final LocationService _locationService = LocationService();
 
@@ -68,32 +72,60 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
       final latitude = (data['latitude'] as num?)?.toDouble();
       final longitude = (data['longitude'] as num?)?.toDouble();
       final radius = (data['radius'] ?? data['radiusMeters']) as num?;
+      final accuracy = (data['accuracy_meters'] as num?)?.toDouble();
       if (latitude == null || longitude == null || radius == null) return;
       if (!mounted) return;
       setState(() {
+        _hasSavedZone = true;
         _center = LatLng(latitude, longitude);
         _radius = radius.toDouble();
+        _currentAccuracyMeters = accuracy;
+        _locationMessage = 'Đang dùng vùng an toàn đã lưu.';
       });
       _moveMapToCenter();
     }
   }
 
-  Future<void> _getCurrentLocation() async {
+  Future<void> _getCurrentLocation({bool forceUse = false}) async {
+    if (_isLocating) return;
+    if (mounted) {
+      setState(() {
+        _isLocating = true;
+        _locationMessage = 'Đang lấy GPS chính xác...';
+      });
+    }
     try {
-      final position = await _locationService.tryCurrentPosition();
+      final position = await _locationService.tryBestCurrentPosition(
+        samples: 4,
+        desiredAccuracyMeters: 25,
+      );
       if (position == null) {
         debugPrint("Bo qua lay vi tri: chua cap quyen hoac GPS dang tat.");
+        if (mounted) {
+          setState(() {
+            _locationMessage =
+                'Không lấy được GPS. Hãy bật định vị và cấp quyền vị trí.';
+          });
+        }
         return;
       }
       if (!mounted) return;
       setState(() {
-        if (_elderDeviceId == null || _center.latitude == 10.762622) {
+        if (forceUse || !_hasSavedZone) {
           _center = LatLng(position.latitude, position.longitude);
           _moveMapToCenter();
         }
+        _currentAccuracyMeters = position.accuracy;
+        _locationMessage =
+            'GPS sai số khoảng ${position.accuracy.toStringAsFixed(0)}m.';
       });
     } catch (e) {
       debugPrint("Lỗi lấy vị trí: $e");
+      if (mounted) {
+        setState(() => _locationMessage = 'Lỗi lấy vị trí: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _isLocating = false);
     }
   }
 
@@ -113,6 +145,8 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
         lng: _center.longitude,
         radius: _radius,
         address: "Vùng an toàn đã thiết lập",
+        accuracyMeters: _currentAccuracyMeters,
+        source: _currentAccuracyMeters == null ? 'manual_map' : 'gps_best',
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -156,7 +190,11 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
                     initialCenter: _center,
                     initialZoom: 15,
                     onTap: (tapPosition, point) {
-                      setState(() => _center = point);
+                      setState(() {
+                        _center = point;
+                        _currentAccuracyMeters = null;
+                        _locationMessage = 'Đã chọn tâm thủ công trên bản đồ.';
+                      });
                     },
                   ),
                   children: [
@@ -175,6 +213,17 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
                           borderColor: kPrimary,
                           borderStrokeWidth: 2,
                         ),
+                        if (_currentAccuracyMeters != null)
+                          CircleMarker(
+                            point: _center,
+                            radius: _currentAccuracyMeters!
+                                .clamp(10, 300)
+                                .toDouble(),
+                            useRadiusInMeter: true,
+                            color: Colors.blue.withValues(alpha: 0.12),
+                            borderColor: Colors.blue,
+                            borderStrokeWidth: 1,
+                          ),
                       ],
                     ),
                     MarkerLayer(
@@ -241,12 +290,52 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
             onChanged: (val) => setState(() => _radius = val),
           ),
           const SizedBox(height: 16),
-          const Text(
-            "Chạm vào bản đồ để chọn tâm vùng an toàn. Nếu người thân đi ra khỏi vòng tròn này, bạn sẽ nhận được cảnh báo.",
+          Text(
+            _locationMessage,
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, color: Colors.grey),
+            style: TextStyle(
+              fontSize: 13,
+              color: (_currentAccuracyMeters ?? 0) > 100
+                  ? Colors.orange
+                  : Colors.grey,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            "Tâm: ${_center.latitude.toStringAsFixed(6)}, ${_center.longitude.toStringAsFixed(6)}",
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
           ),
           const SizedBox(height: 24),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: kPrimary,
+                side: const BorderSide(color: kPrimary),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              onPressed: _isLocating
+                  ? null
+                  : () => _getCurrentLocation(forceUse: true),
+              icon: _isLocating
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.my_location_rounded),
+              label: Text(
+                _isLocating ? "ĐANG LẤY VỊ TRÍ..." : "DÙNG VỊ TRÍ HIỆN TẠI",
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
             height: 56,
@@ -283,7 +372,7 @@ class _SafeZoneScreenState extends State<SafeZoneScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       try {
-        _mapController.move(_center, 15);
+        _mapController.move(_center, 17);
       } catch (e) {
         debugPrint('Bo qua move map: $e');
       }

@@ -26,7 +26,6 @@ class ElderHomeScreen extends StatefulWidget {
 class _ElderHomeScreenState extends State<ElderHomeScreen> {
   Timer? _geofenceTimer;
   String? _userName;
-  bool _geofenceLocationUnavailable = false;
   bool _isCheckingGeofence = false;
   final LocationService _locationService = LocationService();
 
@@ -86,7 +85,6 @@ class _ElderHomeScreenState extends State<ElderHomeScreen> {
   }
 
   Future<void> _checkGeofence() async {
-    if (_geofenceLocationUnavailable) return;
     if (_isCheckingGeofence) return;
 
     final user = FirebaseAuth.instance.currentUser;
@@ -94,11 +92,11 @@ class _ElderHomeScreenState extends State<ElderHomeScreen> {
     final deviceId = 'AT-${user.uid.substring(0, 6).toUpperCase()}';
     _isCheckingGeofence = true;
     try {
-      final position = await _locationService.tryCurrentPosition();
+      final position = await _locationService.tryBestCurrentPosition(
+        samples: 2,
+        desiredAccuracyMeters: 40,
+      );
       if (position == null) {
-        _geofenceLocationUnavailable = true;
-        _geofenceTimer?.cancel();
-        _geofenceTimer = null;
         debugPrint("Bo qua Geofence: chua cap quyen vi tri hoac GPS dang tat.");
         return;
       }
@@ -113,6 +111,7 @@ class _ElderHomeScreenState extends State<ElderHomeScreen> {
             'latitude': position.latitude,
             'longitude': position.longitude,
             'location': '${position.latitude}, ${position.longitude}',
+            'accuracy_meters': position.accuracy,
             'updated_at': FieldValue.serverTimestamp(),
           }, SetOptions(merge: true));
 
@@ -136,7 +135,16 @@ class _ElderHomeScreenState extends State<ElderHomeScreen> {
         LatLng(position.latitude, position.longitude),
         LatLng(safeLat, safeLng),
       );
-      if (meters > radius) {
+      if (position.accuracy > LocationService.defaultPoorAccuracyMeters) {
+        debugPrint(
+          "Bo qua Geofence: GPS sai so ${position.accuracy.toStringAsFixed(0)}m.",
+        );
+        return;
+      }
+
+      final accuracyBuffer = position.accuracy.clamp(20, 100).toDouble();
+      final alertThreshold = radius + accuracyBuffer;
+      if (meters > alertThreshold) {
         final hasPendingAlert = await _hasPendingGeofenceAlert(deviceId);
         if (hasPendingAlert) return;
 
@@ -147,6 +155,7 @@ class _ElderHomeScreenState extends State<ElderHomeScreen> {
           lng: position.longitude,
           distanceMeters: meters,
           radiusMeters: radius,
+          accuracyMeters: position.accuracy,
         );
       }
     } catch (e) {

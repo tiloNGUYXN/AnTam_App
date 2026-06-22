@@ -242,11 +242,7 @@ class DataSyncManagementView extends StatelessWidget {
         children: [
           const Row(
             children: [
-<<<<<<< HEAD
-              Icon(Icons.send_rounded, color: kPrimary),
-=======
               Icon(Icons.outbox_rounded, color: kPrimary),
->>>>>>> 4e6dc0b8b7a57444a5d12973bfb7b750f7203f2e
               SizedBox(width: 10),
               Text(
                 'Hàng đợi thông báo đẩy',

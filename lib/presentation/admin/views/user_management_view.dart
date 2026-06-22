@@ -88,16 +88,10 @@ class _UserManagementViewState extends State<UserManagementView> {
                     return _buildErrorState(snapshot.error);
                   }
 
-<<<<<<< HEAD
-                  final users = <QueryDocumentSnapshot<Map<String, dynamic>>>[
-                    ...snapshot.data?.docs ?? [],
-                  ];
-=======
                   final users =
                       (snapshot.data?.docs ??
                               <QueryDocumentSnapshot<Map<String, dynamic>>>[])
                           .toList();
->>>>>>> 4e6dc0b8b7a57444a5d12973bfb7b750f7203f2e
                   users.sort((a, b) {
                     final aData = a.data();
                     final bData = b.data();

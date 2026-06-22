@@ -213,9 +213,11 @@ class FirebaseProvider {
     required double lng,
     required double radius,
     required String address,
+    double? accuracyMeters,
+    String source = 'caregiver_map',
   }) async {
     try {
-      await _firestore.collection('safe_zones').doc(deviceId).set({
+      final data = <String, dynamic>{
         'device_id': deviceId,
         'elderId': deviceId,
         'name': address,
@@ -225,9 +227,14 @@ class FirebaseProvider {
         'radiusMeters': radius,
         'address': address,
         'active': true,
+        'source': source,
         'updated_at': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
-      });
+      };
+      if (accuracyMeters != null) {
+        data['accuracy_meters'] = accuracyMeters;
+      }
+      await _firestore.collection('safe_zones').doc(deviceId).set(data);
       debugPrint("Đã cập nhật vùng an toàn!");
     } catch (e) {
       debugPrint("Lỗi khi đặt vùng an toàn: $e");
@@ -249,6 +256,7 @@ class FirebaseProvider {
     required double lng,
     double? distanceMeters,
     double? radiusMeters,
+    double? accuracyMeters,
   }) async {
     try {
       final message =
@@ -273,6 +281,9 @@ class FirebaseProvider {
       }
       if (radiusMeters != null) {
         alertData['radius_meters'] = radiusMeters;
+      }
+      if (accuracyMeters != null) {
+        alertData['accuracy_meters'] = accuracyMeters;
       }
 
       await _firestore.collection('alerts').add(alertData);

@@ -113,17 +113,9 @@ class AdminDashboardView extends StatelessWidget {
                     const SizedBox(width: 24),
                     _buildKPICard(
                       title: "Bản ghi sức khỏe",
-<<<<<<< HEAD
-                      value: healthCount.toString(),
-                      trend: syncCollectionsLoaded
-                          ? "Đang đồng bộ"
-                          : "Đang tải",
-                      icon: Icons.sync_rounded,
-=======
                       value: loaded ? healthCount.toString() : "--",
                       trend: loaded ? "health_metrics" : "Đang tải",
                       icon: Icons.monitor_heart_rounded,
->>>>>>> 4e6dc0b8b7a57444a5d12973bfb7b750f7203f2e
                       color: const Color(0xFFD8E6DC),
                       valueColor: const Color(0xFF191C1E),
                     ),
@@ -243,15 +235,6 @@ class AdminDashboardView extends StatelessWidget {
           .collection('medication_history')
           .limit(500)
           .snapshots(),
-<<<<<<< HEAD
-      builder: (context, snapshot) {
-        final docs = snapshot.data?.docs ?? [];
-        final taken = docs
-            .where((doc) => doc.data()['status'] == 'taken')
-            .length;
-        final total = docs.length;
-        final percent = total == 0 ? 0 : ((taken / total) * 100).round();
-=======
       builder: (context, historySnapshot) {
         return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
           stream: FirebaseFirestore.instance
@@ -269,7 +252,6 @@ class AdminDashboardView extends StatelessWidget {
                 history.where((doc) => _isMissed(doc.data())).length +
                 logs.where((doc) => _isMissed(doc.data())).length;
             final percent = total == 0 ? 0 : ((taken / total) * 100).round();
->>>>>>> 4e6dc0b8b7a57444a5d12973bfb7b750f7203f2e
 
             return Container(
               height: 380,
@@ -282,25 +264,6 @@ class AdminDashboardView extends StatelessWidget {
                     color: Colors.black.withValues(alpha: 0.02),
                     blurRadius: 20,
                   ),
-<<<<<<< HEAD
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          '$percent%',
-                          style: const TextStyle(
-                            color: kPrimary,
-                            fontSize: 64,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        Text(
-                          '$taken/$total lần xác nhận đã uống thuốc',
-                          style: const TextStyle(color: Colors.grey),
-                        ),
-                      ],
-=======
                 ],
               ),
               child: Column(
@@ -355,7 +318,6 @@ class AdminDashboardView extends StatelessWidget {
                                 ],
                               ),
                       ),
->>>>>>> 4e6dc0b8b7a57444a5d12973bfb7b750f7203f2e
                     ),
                   ),
                 ],
@@ -400,17 +362,6 @@ class AdminDashboardView extends StatelessWidget {
                   .limit(50)
                   .snapshots(),
               builder: (context, snapshot) {
-<<<<<<< HEAD
-                final docs = [...snapshot.data?.docs ?? []];
-                docs.sort((a, b) {
-                  final aDate = _readDate(a.data()['timestamp']);
-                  final bDate = _readDate(b.data()['timestamp']);
-                  return (bDate ?? DateTime.fromMillisecondsSinceEpoch(0))
-                      .compareTo(
-                        aDate ?? DateTime.fromMillisecondsSinceEpoch(0),
-                      );
-                });
-=======
                 if (snapshot.hasError) return _buildInlineError(snapshot.error);
 
                 final docs = (snapshot.data?.docs ?? []).toList()
@@ -423,7 +374,6 @@ class AdminDashboardView extends StatelessWidget {
                         );
                   });
 
->>>>>>> 4e6dc0b8b7a57444a5d12973bfb7b750f7203f2e
                 if (docs.isEmpty) {
                   return Center(
                     child: Text(
