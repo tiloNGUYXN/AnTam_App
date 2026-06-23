@@ -20,6 +20,7 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
   bool _isPrimary = false;
   String? _elderDeviceId;
   String? _editingContactId;
+  bool _isLoadingLink = true;
 
   static const Color kPrimary = Color(0xFF00385E);
   static const Color kSurface = Color(0xFFF7F9FB);
@@ -41,17 +42,51 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
 
   Future<void> _loadLinkedElder() async {
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
+    if (user == null) {
+      if (mounted) setState(() => _isLoadingLink = false);
+      return;
+    }
 
-    final doc = await FirebaseFirestore.instance
-        .collection('users')
-        .doc(user.uid)
-        .get();
-    final linkedElders = doc.data()?['linked_elders'] as List?;
-    if (linkedElders != null && linkedElders.isNotEmpty && mounted) {
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      final data = doc.data() ?? {};
+      final role = (data['role'] ?? '').toString().toLowerCase();
+      String? deviceId;
+
+      if (role == 'elder') {
+        deviceId = _normalizeDeviceId(
+          (data['device_id'] ?? user.uid).toString(),
+        );
+        if ((data['device_id'] ?? '').toString().isEmpty) {
+          await doc.reference.set({
+            'device_id': deviceId,
+          }, SetOptions(merge: true));
+        }
+      } else {
+        final linkedElders = data['linked_elders'] as List?;
+        if (linkedElders != null && linkedElders.isNotEmpty) {
+          deviceId = _normalizeDeviceId(linkedElders.first.toString());
+        } else {
+          final linkedUids = data['linked_elder_uids'] as List?;
+          if (linkedUids != null && linkedUids.isNotEmpty) {
+            deviceId = await _loadDeviceIdFromElderUid(
+              linkedUids.first.toString(),
+            );
+          }
+        }
+      }
+
+      if (!mounted) return;
       setState(() {
-        _elderDeviceId = _normalizeDeviceId(linkedElders.first.toString());
+        _elderDeviceId = deviceId;
+        _isLoadingLink = false;
       });
+    } catch (e) {
+      debugPrint('Lỗi tải liên kết danh bạ SOS: $e');
+      if (mounted) setState(() => _isLoadingLink = false);
     }
   }
 
@@ -137,6 +172,10 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
         .collection('emergency_contacts')
         .doc(contactId)
         .delete();
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Đã xóa liên hệ khẩn cấp')));
   }
 
   void _showContactSheet({QueryDocumentSnapshot<Map<String, dynamic>>? doc}) {
@@ -277,10 +316,20 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
   }
 
   String _normalizeDeviceId(String rawId) {
-    final value = rawId.trim();
+    final value = rawId.trim().toUpperCase();
     if (value.startsWith('AT-')) return value;
     final seed = value.length >= 6 ? value.substring(0, 6) : value;
-    return 'AT-${seed.toUpperCase()}';
+    return 'AT-$seed';
+  }
+
+  Future<String?> _loadDeviceIdFromElderUid(String elderUid) async {
+    final elderDoc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(elderUid)
+        .get();
+    final data = elderDoc.data();
+    if (data == null) return _normalizeDeviceId(elderUid);
+    return _normalizeDeviceId((data['device_id'] ?? elderUid).toString());
   }
 
   @override
@@ -295,13 +344,26 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
         backgroundColor: kPrimary,
         foregroundColor: Colors.white,
       ),
-      body: _elderDeviceId == null
+      body: _isLoadingLink
+          ? const Center(child: CircularProgressIndicator())
+          : _elderDeviceId == null
           ? const Center(child: Text('Vui lòng kết nối thiết bị trước.'))
           : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
               stream: _contactsStream(),
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(child: CircularProgressIndicator());
+                }
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        'Không tải được danh bạ khẩn cấp: ${snapshot.error}',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  );
                 }
 
                 final contacts = [...snapshot.data?.docs ?? []];
@@ -394,7 +456,7 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
                                   _showContactSheet(doc: doc);
                                 }
                                 if (value == 'delete') {
-                                  _deleteContact(doc.id);
+                                  _confirmDeleteContact(doc.id);
                                 }
                               },
                               itemBuilder: (context) => const [
@@ -424,5 +486,29 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
         label: const Text('Thêm liên hệ'),
       ),
     );
+  }
+
+  Future<void> _confirmDeleteContact(String contactId) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Xóa liên hệ?'),
+        content: const Text('Liên hệ khẩn cấp này sẽ bị xóa khỏi danh bạ.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: kDanger),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Xóa'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await _deleteContact(contactId);
+    }
   }
 }

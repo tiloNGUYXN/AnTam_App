@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -15,14 +16,56 @@ class QRScannerScreen extends StatefulWidget {
 
 class _QRScannerScreenState extends State<QRScannerScreen> {
   final TextEditingController _codeController = TextEditingController();
+  final MobileScannerController _scannerController = MobileScannerController();
+  final ImagePicker _imagePicker = ImagePicker();
   bool _isProcessing = false;
+  bool _isPickingImage = false;
 
   static const Color kPrimary = Color(0xFF00385E);
 
   @override
   void dispose() {
     _codeController.dispose();
+    _scannerController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickQrFromGallery() async {
+    if (_isProcessing || _isPickingImage) return;
+    setState(() => _isPickingImage = true);
+
+    try {
+      final image = await _imagePicker.pickImage(source: ImageSource.gallery);
+      if (image == null) return;
+
+      final capture = await _scannerController.analyzeImage(
+        image.path,
+        formats: [BarcodeFormat.qrCode],
+      );
+      final rawValue = capture?.barcodes
+          .map((barcode) => barcode.rawValue)
+          .whereType<String>()
+          .firstWhere((value) => value.trim().isNotEmpty, orElse: () => '');
+
+      if (rawValue == null || rawValue.isEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("Không tìm thấy mã QR trong ảnh đã chọn."),
+          ),
+        );
+        return;
+      }
+
+      await _processLinking(rawValue);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text("Không đọc được ảnh QR: $e")));
+    } finally {
+      if (mounted) setState(() => _isPickingImage = false);
+    }
   }
 
   // Xu ly ma tu QR hoac nhap tay.
@@ -165,6 +208,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
         children: [
           // 1. CAMERA QUÉT MÃ
           MobileScanner(
+            controller: _scannerController,
             onDetect: (capture) {
               final List<Barcode> barcodes = capture.barcodes;
               for (final barcode in barcodes) {
@@ -267,6 +311,38 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                         ),
                       ),
                       const SizedBox(height: 16),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 52,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: kPrimary,
+                            side: const BorderSide(color: kPrimary),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                          onPressed: (_isProcessing || _isPickingImage)
+                              ? null
+                              : _pickQrFromGallery,
+                          icon: _isPickingImage
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.photo_library_rounded),
+                          label: Text(
+                            _isPickingImage
+                                ? "ĐANG ĐỌC ẢNH..."
+                                : "CHỌN ẢNH QR TỪ ALBUM",
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
                       SizedBox(
                         width: double.infinity,
                         height: 56,

@@ -23,7 +23,8 @@ class _FamilyPhotosScreenState extends State<FamilyPhotosScreen> {
   DateTime _memoryDate = DateTime.now();
   DateTime? _reminderDate;
   String? _elderDeviceId;
-  XFile? _selectedImage;
+  String? _elderUid;
+  final List<XFile> _selectedImages = [];
 
   static const Color kPrimary = Color(0xFF00385E);
   static const Color kSurface = Color(0xFFF7F9FB);
@@ -52,15 +53,34 @@ class _FamilyPhotosScreenState extends State<FamilyPhotosScreen> {
     final data = doc.data();
     if (data == null || !mounted) return;
 
-    setState(() {
-      if (data['role'] == 'elder') {
-        _elderDeviceId = _normalizeDeviceId(user.uid);
-      } else {
-        final linked = data['linked_elders'] as List?;
-        if (linked != null && linked.isNotEmpty) {
-          _elderDeviceId = _normalizeDeviceId(linked.first.toString());
-        }
+    final role = (data['role'] ?? '').toString();
+    String? deviceId;
+    String? elderUid;
+
+    if (role == 'elder') {
+      elderUid = user.uid;
+      deviceId = _normalizeDeviceId((data['device_id'] ?? user.uid).toString());
+      if ((data['device_id'] ?? '').toString().isEmpty) {
+        await doc.reference.set({
+          'device_id': deviceId,
+        }, SetOptions(merge: true));
       }
+    } else {
+      final linked = data['linked_elders'] as List?;
+      final linkedUids = data['linked_elder_uids'] as List?;
+      if (linked != null && linked.isNotEmpty) {
+        deviceId = _normalizeDeviceId(linked.first.toString());
+      }
+      if (linkedUids != null && linkedUids.isNotEmpty) {
+        elderUid = linkedUids.first.toString();
+        deviceId ??= await _loadDeviceIdFromElderUid(elderUid);
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _elderDeviceId = deviceId;
+      _elderUid = elderUid;
     });
   }
 
@@ -71,7 +91,6 @@ class _FamilyPhotosScreenState extends State<FamilyPhotosScreen> {
     return FirebaseFirestore.instance
         .collection('family_photos')
         .where('device_id', isEqualTo: deviceId)
-        .orderBy('date', descending: true)
         .snapshots();
   }
 
@@ -113,29 +132,23 @@ class _FamilyPhotosScreenState extends State<FamilyPhotosScreen> {
                       ),
                     ),
                     const SizedBox(height: 16),
-                    if (_selectedImage == null)
+                    if (_selectedImages.isEmpty)
                       Row(
                         children: [
                           Expanded(
                             child: OutlinedButton.icon(
                               onPressed: () async {
-                                await _pickImage(
-                                  ImageSource.gallery,
-                                  setSheetState,
-                                );
+                                await _pickImagesFromGallery(setSheetState);
                               },
                               icon: const Icon(Icons.photo_library_rounded),
-                              label: const Text('Chọn ảnh'),
+                              label: const Text('Chọn nhiều ảnh'),
                             ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: OutlinedButton.icon(
                               onPressed: () async {
-                                await _pickImage(
-                                  ImageSource.camera,
-                                  setSheetState,
-                                );
+                                await _takePhoto(setSheetState);
                               },
                               icon: const Icon(Icons.camera_alt_rounded),
                               label: const Text('Chụp ảnh'),
@@ -144,15 +157,7 @@ class _FamilyPhotosScreenState extends State<FamilyPhotosScreen> {
                         ],
                       )
                     else
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(18),
-                        child: Image.file(
-                          File(_selectedImage!.path),
-                          height: 180,
-                          width: double.infinity,
-                          fit: BoxFit.cover,
-                        ),
-                      ),
+                      _buildSelectedImagesPreview(setSheetState),
                     const SizedBox(height: 14),
                     TextField(
                       controller: _titleController,
@@ -224,7 +229,9 @@ class _FamilyPhotosScreenState extends State<FamilyPhotosScreen> {
                             borderRadius: BorderRadius.circular(16),
                           ),
                         ),
-                        onPressed: _isUploading ? null : _uploadPhoto,
+                        onPressed: _isUploading
+                            ? null
+                            : () => _uploadPhoto(setSheetState),
                         icon: _isUploading
                             ? const SizedBox(
                                 width: 18,
@@ -248,6 +255,86 @@ class _FamilyPhotosScreenState extends State<FamilyPhotosScreen> {
           },
         );
       },
+    );
+  }
+
+  Widget _buildSelectedImagesPreview(
+    void Function(void Function()) setSheetState,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Đã chọn ${_selectedImages.length} ảnh',
+                style: const TextStyle(
+                  color: kPrimary,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: () => _pickImagesFromGallery(setSheetState),
+              icon: const Icon(Icons.add_photo_alternate_rounded),
+              label: const Text('Thêm ảnh'),
+            ),
+            IconButton(
+              tooltip: 'Chụp thêm',
+              onPressed: () => _takePhoto(setSheetState),
+              icon: const Icon(Icons.camera_alt_rounded),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 118,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: _selectedImages.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 10),
+            itemBuilder: (context, index) {
+              final image = _selectedImages[index];
+              return Stack(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: Image.file(
+                      File(image.path),
+                      height: 118,
+                      width: 118,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  Positioned(
+                    top: 4,
+                    right: 4,
+                    child: InkWell(
+                      onTap: () {
+                        setSheetState(() => _selectedImages.removeAt(index));
+                      },
+                      borderRadius: BorderRadius.circular(999),
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.6),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.close_rounded,
+                          color: Colors.white,
+                          size: 18,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
@@ -283,14 +370,23 @@ class _FamilyPhotosScreenState extends State<FamilyPhotosScreen> {
     );
   }
 
-  Future<void> _pickImage(
-    ImageSource source,
+  Future<void> _pickImagesFromGallery(
     void Function(void Function()) setSheetState,
   ) async {
     final picker = ImagePicker();
-    final image = await picker.pickImage(source: source, imageQuality: 75);
+    final images = await picker.pickMultiImage(imageQuality: 75);
+    if (images.isEmpty) return;
+    setSheetState(() => _selectedImages.addAll(images));
+  }
+
+  Future<void> _takePhoto(void Function(void Function()) setSheetState) async {
+    final picker = ImagePicker();
+    final image = await picker.pickImage(
+      source: ImageSource.camera,
+      imageQuality: 75,
+    );
     if (image == null) return;
-    setSheetState(() => _selectedImage = image);
+    setSheetState(() => _selectedImages.add(image));
   }
 
   Future<DateTime?> _pickDate(DateTime initialDate) {
@@ -302,10 +398,12 @@ class _FamilyPhotosScreenState extends State<FamilyPhotosScreen> {
     );
   }
 
-  Future<void> _uploadPhoto() async {
+  Future<void> _uploadPhoto(
+    void Function(void Function()) setSheetState,
+  ) async {
     if (_elderDeviceId == null) return;
-    if (_selectedImage == null) {
-      _showMessage('Vui lòng chọn hoặc chụp ảnh trước.');
+    if (_selectedImages.isEmpty) {
+      _showMessage('Vui lòng chọn hoặc chụp ít nhất một ảnh trước.');
       return;
     }
 
@@ -315,36 +413,59 @@ class _FamilyPhotosScreenState extends State<FamilyPhotosScreen> {
       return;
     }
 
-    setState(() => _isUploading = true);
+    setSheetState(() => _isUploading = true);
+    if (mounted) setState(() {});
+    var sheetClosed = false;
     try {
-      final fileName = 'photo_${DateTime.now().millisecondsSinceEpoch}.jpg';
-      final ref = FirebaseStorage.instance.ref().child(
-        'family_photos/$_elderDeviceId/$fileName',
-      );
-      await ref.putFile(File(_selectedImage!.path));
-      final url = await ref.getDownloadURL();
+      final batchId = DateTime.now().millisecondsSinceEpoch.toString();
+      final total = _selectedImages.length;
 
-      await FirebaseFirestore.instance.collection('family_photos').add({
-        'device_id': _elderDeviceId,
-        'url': url,
-        'title': title,
-        'note': _noteController.text.trim(),
-        'memory_date': Timestamp.fromDate(_memoryDate),
-        'reminder_at': _reminderDate == null
-            ? null
-            : Timestamp.fromDate(_reminderDate!),
-        'repeat_yearly': _repeatYearly,
-        'date': FieldValue.serverTimestamp(),
-        'created_at': FieldValue.serverTimestamp(),
-      });
+      for (var index = 0; index < _selectedImages.length; index++) {
+        final image = _selectedImages[index];
+        final fileName = 'photo_${batchId}_$index.jpg';
+        final ref = FirebaseStorage.instance.ref().child(
+          'family_photos/$_elderDeviceId/$fileName',
+        );
+        await ref.putFile(File(image.path));
+        final url = await ref.getDownloadURL();
+
+        await FirebaseFirestore.instance.collection('family_photos').add({
+          'device_id': _elderDeviceId,
+          'elder_uid': _elderUid,
+          'created_by': FirebaseAuth.instance.currentUser?.uid,
+          'url': url,
+          'title': total == 1 ? title : '$title (${index + 1}/$total)',
+          'album_title': title,
+          'note': _noteController.text.trim(),
+          'memory_date': Timestamp.fromDate(_memoryDate),
+          'reminder_at': _reminderDate == null
+              ? null
+              : Timestamp.fromDate(_reminderDate!),
+          'repeat_yearly': _repeatYearly,
+          'batch_id': batchId,
+          'batch_index': index,
+          'batch_total': total,
+          'date': FieldValue.serverTimestamp(),
+          'created_at': FieldValue.serverTimestamp(),
+          'created_at_client': Timestamp.now(),
+        });
+      }
 
       if (!mounted) return;
+      sheetClosed = true;
       Navigator.pop(context);
-      _showMessage('Đã thêm ảnh/kỷ niệm vào album gia đình.');
+      _showMessage(
+        total == 1
+            ? 'Đã thêm ảnh/kỷ niệm vào album gia đình.'
+            : 'Đã thêm $total ảnh kỷ niệm vào album gia đình.',
+      );
     } catch (e) {
       _showMessage('Lỗi tải ảnh: $e');
     } finally {
-      if (mounted) setState(() => _isUploading = false);
+      if (mounted) {
+        setState(() => _isUploading = false);
+        if (!sheetClosed) setSheetState(() {});
+      }
     }
   }
 
@@ -356,7 +477,7 @@ class _FamilyPhotosScreenState extends State<FamilyPhotosScreen> {
   }
 
   void _resetForm() {
-    _selectedImage = null;
+    _selectedImages.clear();
     _titleController.clear();
     _noteController.clear();
     _memoryDate = DateTime.now();
@@ -378,6 +499,16 @@ class _FamilyPhotosScreenState extends State<FamilyPhotosScreen> {
     return 'AT-${seed.toUpperCase()}';
   }
 
+  Future<String?> _loadDeviceIdFromElderUid(String elderUid) async {
+    final elderDoc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(elderUid)
+        .get();
+    final data = elderDoc.data();
+    if (data == null) return null;
+    return _normalizeDeviceId((data['device_id'] ?? elderUid).toString());
+  }
+
   bool _isMemoryDue(Map<String, dynamic> data) {
     final reminder = _readDate(data['reminder_at']);
     final repeat = data['repeat_yearly'] as bool? ?? false;
@@ -394,6 +525,28 @@ class _FamilyPhotosScreenState extends State<FamilyPhotosScreen> {
     if (value is DateTime) return value;
     if (value is String) return DateTime.tryParse(value);
     return null;
+  }
+
+  List<QueryDocumentSnapshot<Map<String, dynamic>>> _sortPhotoDocs(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+  ) {
+    final sorted = [...docs];
+    sorted.sort((a, b) {
+      final aData = a.data();
+      final bData = b.data();
+      final aDate =
+          _readDate(aData['date']) ??
+          _readDate(aData['created_at']) ??
+          _readDate(aData['created_at_client']) ??
+          DateTime.fromMillisecondsSinceEpoch(0);
+      final bDate =
+          _readDate(bData['date']) ??
+          _readDate(bData['created_at']) ??
+          _readDate(bData['created_at_client']) ??
+          DateTime.fromMillisecondsSinceEpoch(0);
+      return bDate.compareTo(aDate);
+    });
+    return sorted;
   }
 
   @override
@@ -431,7 +584,19 @@ class _FamilyPhotosScreenState extends State<FamilyPhotosScreen> {
                   return const Center(child: CircularProgressIndicator());
                 }
 
-                final docs = snapshot.data?.docs ?? [];
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        'Không tải được album ảnh: ${snapshot.error}',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  );
+                }
+
+                final docs = _sortPhotoDocs(snapshot.data?.docs ?? []);
                 if (docs.isEmpty) {
                   return const Center(
                     child: Padding(

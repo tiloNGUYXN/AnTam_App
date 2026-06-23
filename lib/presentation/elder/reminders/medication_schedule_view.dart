@@ -1,13 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
-import 'package:ungdung_antam/core/services/database_service.dart';
 import 'package:ungdung_antam/core/services/firebase_data_service.dart';
 import 'package:ungdung_antam/core/services/health_gov_advice_service.dart';
+import 'package:ungdung_antam/core/services/notification_service.dart';
 import 'package:ungdung_antam/data/models/health_advice.dart';
-// import '../../services/notification_service.dart'; // Bỏ comment nếu bạn có hàm hủy báo thức
 
 class ScheduleScreen extends StatefulWidget {
   const ScheduleScreen({super.key});
@@ -17,11 +18,12 @@ class ScheduleScreen extends StatefulWidget {
 }
 
 class _ScheduleScreenState extends State<ScheduleScreen> {
-  List<Map<String, dynamic>> _medicines = [];
   bool _isLoading = true;
   bool _isAdviceLoading = true;
   String? _deviceId;
   String? _adviceError;
+  Timer? _minuteTimer;
+  int _minuteTick = 0;
   HealthAdvice _currentAdvice = HealthAdvice.fallbackList.first;
   final HealthGovAdviceService _healthGovAdviceService =
       HealthGovAdviceService();
@@ -37,42 +39,60 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   @override
   void initState() {
     super.initState();
-    _loadDeviceId();
-    _loadMedicines(); // Gọi dữ liệu ngay khi mở màn hình
+    _initDeviceId();
     _loadHealthAdvice();
+    _startMinuteTicker();
   }
 
-  void _loadDeviceId() {
+  @override
+  void dispose() {
+    _minuteTimer?.cancel();
+    super.dispose();
+  }
+
+  void _startMinuteTicker() {
+    _minuteTimer?.cancel();
+    _minuteTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() => _minuteTick++);
+    });
+  }
+
+  Future<void> _initDeviceId() async {
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
-    _deviceId = 'AT-${user.uid.substring(0, 6).toUpperCase()}';
-  }
-
-  // --- HÀM LẤY DỮ LIỆU TỪ SQLITE ---
-  Future<void> _loadMedicines() async {
-    setState(() => _isLoading = true);
-    try {
-      final data = await DBService.getMedicines();
-      setState(() {
-        _medicines = data;
-      });
-    } catch (e) {
-      debugPrint("Lỗi tải dữ liệu thuốc: $e");
-    } finally {
-      setState(() => _isLoading = false);
+    if (user == null) {
+      if (mounted) setState(() => _isLoading = false);
+      return;
     }
-  }
 
-  // --- HÀM XÓA DỮ LIỆU ---
-  Future<void> _deleteMedicine(int id) async {
-    await DBService.deleteMedicine(id);
-    // await NotificationService.cancelNotification(id); // Hủy luôn chuông báo thức nếu có
-    _loadMedicines(); // Tải lại danh sách
-
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text("Đã xóa lịch nhắc uống thuốc!")),
-    );
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      final data = doc.data() ?? {};
+      final savedDeviceId = (data['device_id'] ?? '').toString();
+      _deviceId = savedDeviceId.isNotEmpty
+          ? _normalizeDeviceId(savedDeviceId)
+          : _normalizeDeviceId(user.uid);
+      if (savedDeviceId.isEmpty) {
+        await doc.reference.set({
+          'device_id': _deviceId,
+        }, SetOptions(merge: true));
+      }
+    } catch (e) {
+      debugPrint("Lỗi tải thiết bị lịch thuốc: $e");
+      _deviceId = _normalizeDeviceId(user.uid);
+    } finally {
+      final deviceId = _deviceId;
+      if (deviceId != null) {
+        try {
+          await NotificationService.syncElderRemindersFromFirestore(deviceId);
+        } catch (e) {
+          debugPrint("Lỗi đồng bộ thông báo thuốc: $e");
+        }
+      }
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   Future<void> _loadHealthAdvice({bool forceRefresh = false}) async {
@@ -136,8 +156,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     );
   }
 
-  // --- GIAO DIỆN KHI CHƯA CÓ THUỐC NÀO TRONG DB ---
-  Widget _buildEmptyState() {
+  // --- GIAO DIỆN KHI CHƯA CÓ THUỐC NÀO TRÊN FIRESTORE ---
+  Widget _buildEmptyState({String? message}) {
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(top: 8),
@@ -172,12 +192,13 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 40),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 40),
             child: Text(
-              "Hôm nay ông bà chưa có lịch uống thuốc nào. Hãy vào màn hình Quét Thuốc để thêm nhé!",
+              message ??
+                  "Hôm nay ông bà chưa có lịch uống thuốc nào. Hãy vào màn hình Quét Thuốc để thêm nhé!",
               textAlign: TextAlign.center,
-              style: TextStyle(
+              style: const TextStyle(
                 fontSize: 14,
                 color: Colors.black54,
                 height: 1.5,
@@ -194,7 +215,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     return RefreshIndicator(
       color: kPrimary,
       onRefresh: () async {
-        await _loadMedicines();
+        await _initDeviceId();
         await _loadHealthAdvice(forceRefresh: true);
       },
       child: ListView(
@@ -206,15 +227,196 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         ),
         children: [
           _buildHealthAdviceCard(),
+          const SizedBox(height: 16),
+          _buildDueMedicationBanner(),
           const SizedBox(height: 20),
-          if (_medicines.isEmpty)
-            _buildEmptyState()
-          else
-            ..._medicines.map(_buildMedicineCard),
+          _buildMedicationList(),
           const SizedBox(height: 12),
           _buildAppointmentSection(),
         ],
       ),
+    );
+  }
+
+  Widget _buildMedicationList() {
+    final deviceId = _deviceId;
+    if (deviceId == null) {
+      return _buildEmptyState(
+        message: 'Chưa xác định được thiết bị cha mẹ để tải lịch thuốc.',
+      );
+    }
+
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('medications')
+          .where('device_id', isEqualTo: deviceId)
+          .snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Padding(
+            padding: EdgeInsets.all(28),
+            child: Center(child: CircularProgressIndicator(color: kPrimary)),
+          );
+        }
+        if (snapshot.hasError) {
+          return _buildEmptyState(
+            message: 'Không tải được lịch thuốc: ${snapshot.error}',
+          );
+        }
+
+        final medicines = [...snapshot.data?.docs ?? []];
+        medicines.sort(
+          (a, b) => _readMedicationTime(
+            a.data(),
+          ).compareTo(_readMedicationTime(b.data())),
+        );
+
+        if (medicines.isEmpty) return _buildEmptyState();
+
+        return Column(
+          children: medicines
+              .cast<QueryDocumentSnapshot<Map<String, dynamic>>>()
+              .map<Widget>(_buildMedicineCard)
+              .toList(),
+        );
+      },
+    );
+  }
+
+  Widget _buildDueMedicationBanner() {
+    final deviceId = _deviceId;
+    if (deviceId == null) return const SizedBox.shrink();
+
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      key: ValueKey(_minuteTick),
+      stream: FirebaseFirestore.instance
+          .collection('medications')
+          .where('device_id', isEqualTo: deviceId)
+          .snapshots(),
+      builder: (context, snapshot) {
+        if (!snapshot.hasData || snapshot.hasError) {
+          return const SizedBox.shrink();
+        }
+
+        final now = DateTime.now();
+        final nowMinutes = now.hour * 60 + now.minute;
+        final dueDocs =
+            snapshot.data!.docs.where((doc) {
+              final data = doc.data();
+              final scheduleMinutes = _readMedicationTime(data);
+              if (scheduleMinutes > nowMinutes) return false;
+              return !_isMedicationTakenToday(data);
+            }).toList()..sort(
+              (a, b) => _readMedicationTime(
+                b.data(),
+              ).compareTo(_readMedicationTime(a.data())),
+            );
+
+        if (dueDocs.isEmpty) return const SizedBox.shrink();
+
+        final first = dueDocs.first;
+        final data = first.data();
+        final name = (data['pill_name'] ?? data['name'] ?? 'Thuốc').toString();
+        final dose = (data['dose'] ?? '').toString();
+        final time = (data['time'] ?? '--:--').toString();
+
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF3E0),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: const Color(0xFFFF9800), width: 1.2),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.orange.withValues(alpha: 0.12),
+                blurRadius: 14,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 52,
+                    height: 52,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFFFDBB5),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.notifications_active_rounded,
+                      color: Color(0xFFB45309),
+                      size: 30,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          dueDocs.length == 1
+                              ? 'Đến giờ uống thuốc'
+                              : 'Có ${dueDocs.length} cữ thuốc cần xác nhận',
+                          style: const TextStyle(
+                            color: Color(0xFF8A3B00),
+                            fontSize: 17,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '$time • $name${dose.isEmpty ? '' : ' - $dose'}',
+                          style: const TextStyle(
+                            color: kPrimary,
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                            height: 1.25,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Bấm xác nhận để người thân thấy trạng thái ngay.',
+                          style: TextStyle(
+                            color: Colors.black54,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF00A63E),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: () => _confirmMedicationTaken(first),
+                  icon: const Icon(Icons.check_circle_rounded),
+                  label: const Text(
+                    'Xác nhận đã uống',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -251,6 +453,22 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                 ),
               );
             }
+            if (snapshot.hasError) {
+              return Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(22),
+                decoration: BoxDecoration(
+                  color: kSurfaceContainerLowest,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: Colors.red.shade100),
+                ),
+                child: Text(
+                  'Không tải được lịch khám: ${snapshot.error}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.red),
+                ),
+              );
+            }
 
             final appointments = [...snapshot.data?.docs ?? []];
             appointments.sort((a, b) {
@@ -264,8 +482,10 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             });
 
             final upcoming = appointments.where((doc) {
+              final status = (doc.data()['status'] ?? 'upcoming').toString();
               final date = _readDate(doc.data()['appointment_at']);
-              return date != null &&
+              return status != 'cancelled' &&
+                  date != null &&
                   date.isAfter(
                     DateTime.now().subtract(const Duration(days: 1)),
                   );
@@ -507,17 +727,26 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     );
   }
 
-  Widget _buildMedicineCard(Map<String, dynamic> med) {
-    // med['time'] thường lưu dạng "08:00 AM" hoặc "20:00" tùy cấu hình của bạn
-    final String timeStr = med['time'] ?? "--:--";
-    final String name = med['name'] ?? "Thuốc chưa rõ";
-    final String dose = med['dose'] ?? "1 viên";
-    final String note = med['note'] ?? "";
-    final bool isDaily = (med['isDaily'] == 1); // Trạng thái nhắc nhở hàng ngày
-    final int id = med['id'];
+  Widget _buildMedicineCard(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
+    final med = doc.data();
+    final String timeStr = (med['time'] ?? "--:--").toString();
+    final String name = (med['pill_name'] ?? med['name'] ?? "Thuốc chưa rõ")
+        .toString();
+    final String dose = (med['dose'] ?? "1 viên").toString();
+    final String note = (med['note'] ?? "").toString();
+    final frequency = (med['frequency'] ?? '').toString().toLowerCase();
+    final lastTakenAt = _readDate(med['last_taken_at']);
+    final isTakenToday =
+        med['is_taken'] == true &&
+        lastTakenAt != null &&
+        _isSameDay(lastTakenAt, DateTime.now());
+    final bool isDaily =
+        med['is_daily'] == true ||
+        med['isDaily'] == 1 ||
+        frequency.contains('hàng ngày');
 
     return Dismissible(
-      key: Key(id.toString()),
+      key: Key(doc.id),
       direction: DismissDirection.endToStart,
       background: Container(
         margin: const EdgeInsets.only(bottom: 20),
@@ -533,7 +762,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           size: 32,
         ),
       ),
-      onDismissed: (direction) => _deleteMedicine(id), // Gọi hàm xóa khi vuốt
+      onDismissed: (direction) => _deleteMedicine(doc.id),
       child: Container(
         margin: const EdgeInsets.only(bottom: 20),
         padding: const EdgeInsets.all(20),
@@ -640,6 +869,27 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                           ),
                         ),
                       ],
+                      if (isTakenToday) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE6F4EA),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Text(
+                            "Đã uống",
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF00A63E),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
 
@@ -675,16 +925,24 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                     height: 44,
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF00A63E),
+                        backgroundColor: isTakenToday
+                            ? Colors.grey.shade400
+                            : const Color(0xFF00A63E),
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
                         ),
                       ),
-                      onPressed: () => _confirmMedicationTaken(med),
-                      icon: const Icon(Icons.check_circle_rounded),
-                      label: const Text(
-                        'Xác nhận đã uống',
+                      onPressed: isTakenToday
+                          ? null
+                          : () => _confirmMedicationTaken(doc),
+                      icon: Icon(
+                        isTakenToday
+                            ? Icons.done_all_rounded
+                            : Icons.check_circle_rounded,
+                      ),
+                      label: Text(
+                        isTakenToday ? 'Đã uống hôm nay' : 'Xác nhận đã uống',
                         style: TextStyle(fontWeight: FontWeight.bold),
                       ),
                     ),
@@ -705,25 +963,73 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     return null;
   }
 
-  Future<void> _confirmMedicationTaken(Map<String, dynamic> med) async {
+  bool _isSameDay(DateTime a, DateTime b) {
+    return a.year == b.year && a.month == b.month && a.day == b.day;
+  }
+
+  bool _isMedicationTakenToday(Map<String, dynamic> data) {
+    final lastTakenAt = _readDate(data['last_taken_at']);
+    return data['is_taken'] == true &&
+        lastTakenAt != null &&
+        _isSameDay(lastTakenAt, DateTime.now());
+  }
+
+  int _readMedicationTime(Map<String, dynamic> data) {
+    final raw = (data['time'] ?? '').toString().trim();
+    final match = RegExp(
+      r'^(\d{1,2}):(\d{2})',
+    ).firstMatch(raw.replaceAll(RegExp(r'\s+'), ''));
+    if (match == null) return 24 * 60;
+    final hour = int.tryParse(match.group(1)!) ?? 24;
+    final minute = int.tryParse(match.group(2)!) ?? 0;
+    return hour * 60 + minute;
+  }
+
+  String _normalizeDeviceId(String rawId) {
+    final value = rawId.trim().toUpperCase();
+    if (value.startsWith('AT-')) return value;
+    final seed = value.length >= 6 ? value.substring(0, 6) : value;
+    return 'AT-$seed';
+  }
+
+  Future<void> _deleteMedicine(String docId) async {
+    await FirebaseFirestore.instance
+        .collection('medications')
+        .doc(docId)
+        .delete();
+    if (!mounted) return;
+    _showSnack('Đã xóa lịch nhắc uống thuốc!');
+  }
+
+  Future<void> _confirmMedicationTaken(
+    QueryDocumentSnapshot<Map<String, dynamic>> doc,
+  ) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
       _showSnack('Vui lòng đăng nhập để xác nhận.');
       return;
     }
 
-    final deviceId = 'AT-${user.uid.substring(0, 6).toUpperCase()}';
-    final name = (med['name'] ?? 'Thuốc').toString();
+    final med = doc.data();
+    final deviceId = _deviceId ?? _normalizeDeviceId(user.uid);
+    final name = (med['pill_name'] ?? med['name'] ?? 'Thuốc').toString();
     final dose = (med['dose'] ?? '').toString();
     final note = (med['note'] ?? '').toString();
+    final time = (med['time'] ?? '').toString();
 
     await FirebaseProvider().logMedicationIntake(
       deviceId: deviceId,
       pillName: name,
       dose: dose,
       status: 'taken',
-      note: note.isEmpty ? 'Xác nhận từ lịch thuốc hôm nay' : note,
+      note: note.isEmpty ? 'Xác nhận lúc $time từ lịch thuốc hôm nay' : note,
     );
+    await doc.reference.set({
+      'is_taken': true,
+      'last_taken_at': FieldValue.serverTimestamp(),
+      'last_taken_by': user.uid,
+      'updated_at': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
 
     if (!mounted) return;
     _showSnack('Đã xác nhận uống $name.');

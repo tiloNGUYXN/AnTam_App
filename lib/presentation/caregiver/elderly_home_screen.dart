@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:ungdung_antam/core/services/database_service.dart';
 import 'package:ungdung_antam/core/services/notification_service.dart';
 
@@ -656,9 +658,17 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
     final scheduleDaily = _frequency == 'Hàng ngày';
 
     try {
+      final deviceId = await _resolveTargetDeviceId();
+      if (deviceId == null) {
+        _showMessage('Chưa xác định được thiết bị cha mẹ để đồng bộ.');
+        return;
+      }
+      final scheduleLocalOnThisDevice = await _isCurrentUserElder();
+
       for (final entry in _selectedTimes.asMap().entries) {
         final time = entry.value;
         final medicineId = baseId + entry.key;
+        final timeLabel = _formatTimeForStorage(time);
 
         await DBService.insertMedicine({
           'id': medicineId,
@@ -671,10 +681,34 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
           'note': note, // Lưu thêm trường Note vào Database
         });
 
-        if (scheduleDaily) {
+        final medicationRef = FirebaseFirestore.instance
+            .collection('medications')
+            .doc();
+        await medicationRef.set({
+          'device_id': deviceId,
+          'pill_name': medicineName,
+          'name': medicineName,
+          'dose': dose,
+          'time': timeLabel,
+          'note': note,
+          'frequency': _frequency,
+          'is_daily': scheduleDaily,
+          'is_taken': false,
+          'notify_child': _notifyChild,
+          'loud_alarm': _highVolume,
+          'created_at': FieldValue.serverTimestamp(),
+          'created_by': FirebaseAuth.instance.currentUser?.uid,
+        });
+
+        if (scheduleDaily && scheduleLocalOnThisDevice) {
           await NotificationService.scheduleMedicineNotification(
             id: medicineId,
             medicineName: medicineName,
+            dose: dose,
+            note: note,
+            deviceId: deviceId,
+            medicationId: medicationRef.id,
+            scheduledTime: timeLabel,
             hour: time.hour,
             minute: time.minute,
           );
@@ -690,10 +724,77 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
       );
 
       _returnToHomeAfterSave();
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
-      _showMessage('Chưa thể lưu lịch uống thuốc. Vui lòng thử lại.');
+      debugPrint('Lỗi lưu lịch uống thuốc thật: $e');
+      _showMessage('Chưa thể lưu lịch uống thuốc: $e');
     }
+  }
+
+  Future<String?> _resolveTargetDeviceId() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return null;
+
+    final doc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .get();
+    final data = doc.data() ?? {};
+    final role = (data['role'] ?? '').toString();
+    if (role == 'elder') {
+      final deviceId = _normalizeDeviceId(
+        (data['device_id'] ?? user.uid).toString(),
+      );
+      if ((data['device_id'] ?? '').toString().isEmpty) {
+        await doc.reference.set({
+          'device_id': deviceId,
+        }, SetOptions(merge: true));
+      }
+      return deviceId;
+    }
+
+    final linked = data['linked_elders'] as List?;
+    if (linked != null && linked.isNotEmpty) {
+      return _normalizeDeviceId(linked.first.toString());
+    }
+
+    final linkedUids = data['linked_elder_uids'] as List?;
+    if (linkedUids != null && linkedUids.isNotEmpty) {
+      final elderUid = linkedUids.first.toString();
+      final elderDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(elderUid)
+          .get();
+      final elderData = elderDoc.data() ?? {};
+      return _normalizeDeviceId(
+        (elderData['device_id'] ?? elderUid).toString(),
+      );
+    }
+
+    return null;
+  }
+
+  Future<bool> _isCurrentUserElder() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return false;
+    final doc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .get();
+    return (doc.data()?['role'] ?? '').toString().toLowerCase() == 'elder';
+  }
+
+  String _normalizeDeviceId(String rawId) {
+    final value = rawId.trim().toUpperCase();
+    if (value.startsWith('AT-')) return value;
+    final seed = value.length >= 6 ? value.substring(0, 6) : value;
+    return 'AT-$seed';
+  }
+
+  String _formatTimeForStorage(TimeOfDay time) {
+    final hour = time.hour.toString().padLeft(2, '0');
+    final minute = time.minute.toString().padLeft(2, '0');
+    return '$hour:$minute';
   }
 
   void _showMessage(String message) {

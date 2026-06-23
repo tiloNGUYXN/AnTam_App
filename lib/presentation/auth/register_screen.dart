@@ -27,6 +27,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   static const Color kPrimaryContainer = Color(0xFF025082);
   static const Color kSurface = Color(0xFFF7F9FB);
   static const Color kOnSurface = Color(0xFF191C1E);
+  static const String kLogoAsset = 'assets/icon/app_icon.png';
 
   @override
   void dispose() {
@@ -81,18 +82,23 @@ class _RegisterScreenState extends State<RegisterScreen> {
             password: password,
           );
 
+      final uid = credential.user!.uid;
+      final deviceId = _selectedRole == 'elder'
+          ? 'AT-${uid.substring(0, 6).toUpperCase()}'
+          : null;
+
       // Lưu thông tin kèm theo VAI TRÒ (Role) đã chọn
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(credential.user!.uid)
-          .set({
-            'name': name,
-            'phone': phone,
-            'email': emailToRegister,
-            'role': _selectedRole, // Lưu giá trị động từ Dropdown
-            'linked_elders': [],
-            'created_at': FieldValue.serverTimestamp(),
-          });
+      await FirebaseFirestore.instance.collection('users').doc(uid).set({
+        'name': name,
+        'phone': phone,
+        'email': emailToRegister,
+        'role': _selectedRole, // Lưu giá trị động từ Dropdown
+        'device_id': deviceId,
+        'linked_elders': [],
+        'created_at': FieldValue.serverTimestamp(),
+      });
+
+      await FirebaseAuth.instance.signOut();
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -149,7 +155,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       _buildLabel("Họ và Tên"),
                       _buildTextField(
                         icon: Icons.person_outline,
-                        hint: "Nguyễn Văn A",
+                        hint: "Nhập họ và tên",
                         controller: _nameController,
                       ),
                       const SizedBox(height: 20),
@@ -157,45 +163,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       _buildLabel("Số Điện Thoại"),
                       _buildTextField(
                         icon: Icons.phone_outlined,
-                        hint: "09xx xxx xxx",
+                        hint: "Nhập số điện thoại",
                         controller: _phoneController,
                         isPhone: true,
                       ),
                       const SizedBox(height: 20),
 
-                      // Ô CHỌN VAI TRÒ
-                      _buildLabel("Bạn là ai?"),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: Colors.grey.shade300),
-                        ),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<String>(
-                            value: _selectedRole,
-                            isExpanded: true,
-                            items: const [
-                              DropdownMenuItem(
-                                value: 'carer',
-                                child: Text("Người con (Quản lý)"),
-                              ),
-                              DropdownMenuItem(
-                                value: 'elder',
-                                child: Text("Cha mẹ (Sử dụng)"),
-                              ),
-                            ],
-                            onChanged: (val) =>
-                                setState(() => _selectedRole = val!),
-                          ),
-                        ),
-                      ),
+                      _buildLabel("Vai trò"),
+                      _buildRoleField(),
                       const SizedBox(height: 20),
 
                       _buildLabel("Mật khẩu"),
                       _buildPasswordField(
-                        hint: "Mật khẩu",
+                        hint: "Nhập mật khẩu",
                         isObscure: _obscurePassword,
                         controller: _passwordController,
                         onToggle: () => setState(
@@ -246,12 +226,63 @@ class _RegisterScreenState extends State<RegisterScreen> {
     return Container(
       height: 180,
       width: double.infinity,
-      decoration: const BoxDecoration(
-        image: DecorationImage(
-          image: NetworkImage(
+      clipBehavior: Clip.antiAlias,
+      decoration: const BoxDecoration(),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          _buildHeroImageFallback(),
+          Image.network(
             'https://images.unsplash.com/photo-1581056771107-24ca5f033842?q=80&w=1000&auto=format&fit=crop',
+            fit: BoxFit.cover,
+            loadingBuilder: (context, child, loadingProgress) {
+              if (loadingProgress == null) return child;
+              return const SizedBox.shrink();
+            },
+            errorBuilder: (context, error, stackTrace) {
+              return const SizedBox.shrink();
+            },
           ),
-          fit: BoxFit.cover,
+          Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.transparent, kPrimary.withValues(alpha: 0.12)],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeroImageFallback() {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFE1F4FF), Color(0xFFF7F9FB)],
+        ),
+      ),
+      child: Center(
+        child: Container(
+          width: 92,
+          height: 92,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.95),
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                color: kPrimary.withValues(alpha: 0.12),
+                blurRadius: 22,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: Image.asset(kLogoAsset, fit: BoxFit.contain),
         ),
       ),
     );
@@ -289,6 +320,79 @@ class _RegisterScreenState extends State<RegisterScreen> {
           contentPadding: const EdgeInsets.symmetric(vertical: 18),
         ),
       ),
+    );
+  }
+
+  Widget _buildRoleField() {
+    const roles = {
+      'carer': 'Người con / Người chăm sóc',
+      'elder': 'Cha mẹ / Người cao tuổi',
+    };
+
+    return DropdownButtonFormField<String>(
+      initialValue: _selectedRole,
+      isExpanded: true,
+      itemHeight: 56,
+      menuMaxHeight: 128,
+      alignment: AlignmentDirectional.centerStart,
+      icon: const Padding(
+        padding: EdgeInsets.only(right: 12),
+        child: Icon(Icons.keyboard_arrow_down_rounded),
+      ),
+      decoration: InputDecoration(
+        filled: true,
+        fillColor: Colors.white,
+        isDense: true,
+        prefixIcon: const Icon(
+          Icons.family_restroom_rounded,
+          color: Colors.grey,
+        ),
+        prefixIconConstraints: const BoxConstraints(
+          minWidth: 52,
+          minHeight: 56,
+        ),
+        contentPadding: const EdgeInsets.fromLTRB(0, 17, 0, 17),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(color: Colors.grey.shade300),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: kPrimary, width: 1.4),
+        ),
+      ),
+      dropdownColor: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      style: const TextStyle(
+        color: kOnSurface,
+        fontSize: 16,
+        fontWeight: FontWeight.w600,
+      ),
+      selectedItemBuilder: (context) {
+        return roles.values.map((label) {
+          return Align(
+            alignment: Alignment.centerLeft,
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          );
+        }).toList();
+      },
+      items: roles.entries.map((entry) {
+        return DropdownMenuItem<String>(
+          value: entry.key,
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              entry.value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        );
+      }).toList(),
+      onChanged: (value) {
+        if (value == null) return;
+        setState(() => _selectedRole = value);
+      },
     );
   }
 

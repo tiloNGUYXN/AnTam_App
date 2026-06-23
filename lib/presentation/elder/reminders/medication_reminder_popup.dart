@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:ungdung_antam/core/services/firebase_data_service.dart';
 
@@ -7,12 +8,18 @@ class ReminderScreen extends StatelessWidget {
   final String medicineName;
   final String dose;
   final String? note;
+  final String? deviceId;
+  final String? medicationId;
+  final String? scheduledTime;
 
   const ReminderScreen({
     super.key,
     this.medicineName = "Thuốc huyết áp",
     this.dose = "1 viên",
     this.note,
+    this.deviceId,
+    this.medicationId,
+    this.scheduledTime,
   });
 
   // --- Theme Colors ---
@@ -157,25 +164,22 @@ class ReminderScreen extends StatelessWidget {
                         color: Colors.transparent,
                         child: InkWell(
                           onTap: () async {
-                            final user = FirebaseAuth.instance.currentUser;
-                            if (user != null) {
-                              final deviceId =
-                                  'AT-${user.uid.substring(0, 6).toUpperCase()}';
-                              await FirebaseProvider().logMedicationIntake(
-                                deviceId: deviceId,
-                                pillName: medicineName,
-                                dose: dose,
-                                status: 'taken',
-                                note: note,
+                            final resolvedDeviceId = await _resolveDeviceId();
+                            if (resolvedDeviceId == null) return;
+
+                            await _saveMedicationResponse(
+                              deviceId: resolvedDeviceId,
+                              status: 'taken',
+                              userNote: note,
+                            );
+
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text("Đã xác nhận uống thuốc!"),
+                                ),
                               );
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text("Đã xác nhận uống thuốc!"),
-                                  ),
-                                );
-                                Navigator.pop(context);
-                              }
+                              Navigator.pop(context);
                             }
                           },
                           borderRadius: BorderRadius.circular(32),
@@ -230,20 +234,17 @@ class ReminderScreen extends StatelessWidget {
                         ),
                       ),
                       onPressed: () async {
-                        final user = FirebaseAuth.instance.currentUser;
-                        if (user != null) {
-                          final deviceId =
-                              'AT-${user.uid.substring(0, 6).toUpperCase()}';
-                          await FirebaseProvider().logMedicationIntake(
-                            deviceId: deviceId,
-                            pillName: medicineName,
-                            dose: dose,
-                            status: 'missed',
-                            note: "Người dùng chọn nhắc lại sau",
-                          );
-                          if (context.mounted) {
-                            Navigator.pop(context);
-                          }
+                        final resolvedDeviceId = await _resolveDeviceId();
+                        if (resolvedDeviceId == null) return;
+
+                        await _saveMedicationResponse(
+                          deviceId: resolvedDeviceId,
+                          status: 'missed',
+                          userNote: "Người dùng chọn nhắc lại sau",
+                        );
+
+                        if (context.mounted) {
+                          Navigator.pop(context);
                         }
                       },
                       icon: const Icon(Icons.alarm_on, size: 28),
@@ -312,5 +313,61 @@ class ReminderScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<String?> _resolveDeviceId() async {
+    final payloadDeviceId = (deviceId ?? '').trim();
+    if (payloadDeviceId.isNotEmpty) return _normalizeDeviceId(payloadDeviceId);
+
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return null;
+
+    final doc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .get();
+    final data = doc.data() ?? {};
+    final resolved = _normalizeDeviceId(
+      (data['device_id'] ?? user.uid).toString(),
+    );
+    if ((data['device_id'] ?? '').toString().isEmpty) {
+      await doc.reference.set({'device_id': resolved}, SetOptions(merge: true));
+    }
+    return resolved;
+  }
+
+  Future<void> _saveMedicationResponse({
+    required String deviceId,
+    required String status,
+    String? userNote,
+  }) async {
+    final user = FirebaseAuth.instance.currentUser;
+    await FirebaseProvider().logMedicationIntake(
+      deviceId: deviceId,
+      pillName: medicineName,
+      dose: dose,
+      status: status,
+      note: userNote,
+    );
+
+    final medId = (medicationId ?? '').trim();
+    if (medId.isEmpty) return;
+
+    await FirebaseFirestore.instance.collection('medications').doc(medId).set({
+      'is_taken': status == 'taken',
+      'last_response_status': status,
+      'last_taken_at': status == 'taken' ? FieldValue.serverTimestamp() : null,
+      'last_response_at': FieldValue.serverTimestamp(),
+      'last_taken_by': user?.uid,
+      'last_scheduled_time': scheduledTime,
+      'updated_at': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  String _normalizeDeviceId(String rawId) {
+    final value = rawId.trim().toUpperCase();
+    if (value.startsWith('AT-')) return value;
+    final seed = value.length >= 6 ? value.substring(0, 6) : value;
+    return 'AT-$seed';
   }
 }

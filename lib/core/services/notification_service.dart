@@ -1,10 +1,14 @@
+import 'dart:convert';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:get/get.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:ungdung_antam/core/constants/app_constants.dart';
 import 'package:ungdung_antam/core/services/firebase_service.dart';
+import 'package:ungdung_antam/presentation/elder/reminders/medication_reminder_popup.dart';
 
 class NotificationService {
   static final FlutterLocalNotificationsPlugin _localNotifications =
@@ -21,7 +25,10 @@ class NotificationService {
     const android = AndroidInitializationSettings('@mipmap/ic_launcher');
     const darwin = DarwinInitializationSettings();
     const settings = InitializationSettings(android: android, iOS: darwin);
-    await _localNotifications.initialize(settings: settings);
+    await _localNotifications.initialize(
+      settings: settings,
+      onDidReceiveNotificationResponse: _handleNotificationTap,
+    );
 
     final androidPlugin = _localNotifications
         .resolvePlatformSpecificImplementation<
@@ -37,6 +44,10 @@ class NotificationService {
     required int hour,
     required int minute,
     String? dose,
+    String? note,
+    String? deviceId,
+    String? medicationId,
+    String? scheduledTime,
   }) async {
     await initLocalNotifications();
 
@@ -64,6 +75,15 @@ class NotificationService {
       notificationDetails: details,
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
       matchDateTimeComponents: DateTimeComponents.time,
+      payload: jsonEncode({
+        'type': 'medicine_reminder',
+        'medicineName': medicineName,
+        'dose': dose ?? '',
+        'note': note ?? '',
+        'deviceId': deviceId ?? '',
+        'medicationId': medicationId ?? '',
+        'scheduledTime': scheduledTime ?? _formatTime(hour, minute),
+      }),
     );
   }
 
@@ -126,6 +146,10 @@ class NotificationService {
         id: id,
         medicineName: (data['pill_name'] ?? data['name'] ?? 'thuoc').toString(),
         dose: (data['dose'] ?? '').toString(),
+        note: (data['note'] ?? '').toString(),
+        deviceId: deviceId,
+        medicationId: doc.id,
+        scheduledTime: (data['time'] ?? '').toString(),
         hour: time.$1,
         minute: time.$2,
       );
@@ -228,5 +252,32 @@ class NotificationService {
       hash = (hash * 31 + codeUnit) & 0x7fffffff;
     }
     return hash == 0 ? 1 : hash;
+  }
+
+  static String _formatTime(int hour, int minute) {
+    return '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+  }
+
+  static void _handleNotificationTap(NotificationResponse response) {
+    final payload = response.payload;
+    if (payload == null || payload.isEmpty) return;
+
+    try {
+      final data = jsonDecode(payload) as Map<String, dynamic>;
+      if (data['type'] != 'medicine_reminder') return;
+
+      Get.to(
+        () => ReminderScreen(
+          medicineName: (data['medicineName'] ?? 'Thuốc').toString(),
+          dose: (data['dose'] ?? '').toString(),
+          note: (data['note'] ?? '').toString(),
+          deviceId: (data['deviceId'] ?? '').toString(),
+          medicationId: (data['medicationId'] ?? '').toString(),
+          scheduledTime: (data['scheduledTime'] ?? '').toString(),
+        ),
+      );
+    } catch (_) {
+      // Payload hong thi bo qua, khong lam sap app khi nguoi dung bam thong bao.
+    }
   }
 }

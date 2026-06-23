@@ -624,6 +624,7 @@ class _AppointmentSetupScreenState extends State<AppointmentSetupScreen> {
         appointmentTime.millisecondsSinceEpoch % 2000000000;
 
     try {
+      final shouldScheduleLocal = await _isCurrentUserElder();
       await FirebaseFirestore.instance.collection('appointments').add({
         'device_id': deviceId,
         'title': title,
@@ -633,9 +634,10 @@ class _AppointmentSetupScreenState extends State<AppointmentSetupScreen> {
         'reminder_enabled': _isReminderEnabled,
         'status': 'upcoming',
         'created_at': FieldValue.serverTimestamp(),
+        'created_by': FirebaseAuth.instance.currentUser?.uid,
       });
 
-      if (_isReminderEnabled) {
+      if (_isReminderEnabled && shouldScheduleLocal) {
         await NotificationService.scheduleAppointmentNotification(
           id: notificationBaseId,
           title: title,
@@ -671,14 +673,44 @@ class _AppointmentSetupScreenState extends State<AppointmentSetupScreen> {
     final data = doc.data() ?? {};
     final role = (data['role'] ?? '').toString();
     if (role == 'elder') {
-      return _normalizeDeviceId((data['device_id'] ?? user.uid).toString());
+      final deviceId = _normalizeDeviceId(
+        (data['device_id'] ?? user.uid).toString(),
+      );
+      if ((data['device_id'] ?? '').toString().isEmpty) {
+        await doc.reference.set({
+          'device_id': deviceId,
+        }, SetOptions(merge: true));
+      }
+      return deviceId;
     }
 
     final linked = data['linked_elders'] as List?;
     if (linked != null && linked.isNotEmpty) {
       return _normalizeDeviceId(linked.first.toString());
     }
+    final linkedUids = data['linked_elder_uids'] as List?;
+    if (linkedUids != null && linkedUids.isNotEmpty) {
+      final elderUid = linkedUids.first.toString();
+      final elderDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(elderUid)
+          .get();
+      final elderData = elderDoc.data() ?? {};
+      return _normalizeDeviceId(
+        (elderData['device_id'] ?? elderUid).toString(),
+      );
+    }
     return null;
+  }
+
+  Future<bool> _isCurrentUserElder() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return false;
+    final doc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .get();
+    return (doc.data()?['role'] ?? '').toString().toLowerCase() == 'elder';
   }
 
   String _normalizeDeviceId(String rawId) {

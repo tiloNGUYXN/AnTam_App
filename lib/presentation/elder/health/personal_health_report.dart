@@ -3,18 +3,62 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:ungdung_antam/presentation/elder/health/vitals_entry_screen.dart';
 
-class ElderHealthReportScreen extends StatelessWidget {
+class ElderHealthReportScreen extends StatefulWidget {
   const ElderHealthReportScreen({super.key});
 
+  @override
+  State<ElderHealthReportScreen> createState() =>
+      _ElderHealthReportScreenState();
+}
+
+class _ElderHealthReportScreenState extends State<ElderHealthReportScreen> {
   static const Color kPrimary = Color(0xFF00385E);
+  String? _deviceId;
+  bool _isLoadingDevice = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDeviceId();
+  }
+
+  Future<void> _loadDeviceId() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      if (mounted) setState(() => _isLoadingDevice = false);
+      return;
+    }
+
+    final doc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .get();
+    final data = doc.data() ?? {};
+    final deviceId = _normalizeDeviceId(
+      (data['device_id'] ?? user.uid).toString(),
+    );
+    if ((data['device_id'] ?? '').toString().isEmpty) {
+      await doc.reference.set({'device_id': deviceId}, SetOptions(merge: true));
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _deviceId = deviceId;
+      _isLoadingDevice = false;
+    });
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>>? _healthMetricsStream() {
+    final deviceId = _deviceId;
+    if (deviceId == null) return null;
+    return FirebaseFirestore.instance
+        .collection('health_metrics')
+        .where('device_id', isEqualTo: deviceId)
+        .snapshots();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
-    final deviceId = user != null
-        ? 'AT-${user.uid.substring(0, 6).toUpperCase()}'
-        : '';
-
     return Scaffold(
       appBar: AppBar(
         title: const Text(
@@ -39,39 +83,82 @@ class ElderHealthReportScreen extends StatelessWidget {
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
       ),
-      body: StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('health_metrics')
-            .where('device_id', isEqualTo: deviceId)
-            .orderBy('timestamp', descending: true)
-            .limit(10)
-            .snapshots(),
-        builder: (context, snapshot) {
-          if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-
-          final docs = snapshot.data!.docs;
-          if (docs.isEmpty) {
-            return const Center(
+      body: _isLoadingDevice
+          ? const Center(child: CircularProgressIndicator())
+          : _deviceId == null
+          ? const Center(
               child: Text(
-                "Chưa có dữ liệu đo.",
+                "Chưa xác định được thiết bị.",
                 style: TextStyle(fontSize: 20),
               ),
-            );
-          }
+            )
+          : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: _healthMetricsStream(),
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Text(
+                      "Không tải được báo cáo: ${snapshot.error}",
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 18),
+                    ),
+                  );
+                }
 
-          return ListView.builder(
-            padding: const EdgeInsets.all(20),
-            itemCount: docs.length,
-            itemBuilder: (context, index) {
-              final data = docs[index].data() as Map<String, dynamic>;
-              return _buildLargeReportCard(data);
-            },
-          );
-        },
-      ),
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+
+                final docs = _sortDocs(snapshot.data!.docs).take(10).toList();
+                if (docs.isEmpty) {
+                  return const Center(
+                    child: Text(
+                      "Chưa có dữ liệu đo.",
+                      style: TextStyle(fontSize: 20),
+                    ),
+                  );
+                }
+
+                return ListView.builder(
+                  padding: const EdgeInsets.all(20),
+                  itemCount: docs.length,
+                  itemBuilder: (context, index) {
+                    final data = docs[index].data();
+                    return _buildLargeReportCard(data);
+                  },
+                );
+              },
+            ),
     );
+  }
+
+  List<QueryDocumentSnapshot<Map<String, dynamic>>> _sortDocs(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+  ) {
+    final sorted = [...docs];
+    sorted.sort((a, b) {
+      final aDate =
+          _readDate(a.data()) ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final bDate =
+          _readDate(b.data()) ?? DateTime.fromMillisecondsSinceEpoch(0);
+      return bDate.compareTo(aDate);
+    });
+    return sorted;
+  }
+
+  DateTime? _readDate(Map<String, dynamic> data) {
+    final value = data['measured_at'] ?? data['timestamp'];
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value);
+    return null;
+  }
+
+  String _normalizeDeviceId(String rawId) {
+    final value = rawId.trim();
+    if (value.startsWith('AT-')) return value;
+    final seed = value.length >= 6 ? value.substring(0, 6) : value;
+    return 'AT-${seed.toUpperCase()}';
   }
 
   Widget _buildLargeReportCard(Map<String, dynamic> data) {

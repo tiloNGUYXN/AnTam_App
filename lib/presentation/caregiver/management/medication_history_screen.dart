@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
-import 'package:ungdung_antam/core/services/firebase_data_service.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key, this.embeddedInTab = false});
@@ -24,6 +23,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   DateTime _selectedDate = DateTime.now();
   String? _elderDeviceId;
+  bool _isLoadingLink = true;
 
   @override
   void initState() {
@@ -33,19 +33,51 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   Future<void> _loadLinkedElder() async {
     final user = FirebaseAuth.instance.currentUser;
-    if (user != null) {
+    if (user == null) {
+      if (mounted) setState(() => _isLoadingLink = false);
+      return;
+    }
+
+    try {
       final doc = await FirebaseFirestore.instance
           .collection('users')
           .doc(user.uid)
           .get();
-      final data = doc.data();
-      if (data != null &&
-          data['linked_elders'] != null &&
-          (data['linked_elders'] as List).isNotEmpty) {
-        setState(() {
-          _elderDeviceId = data['linked_elders'][0];
-        });
+      final data = doc.data() ?? {};
+      final role = (data['role'] ?? '').toString().toLowerCase();
+      String? deviceId;
+
+      if (role == 'elder') {
+        deviceId = _normalizeDeviceId(
+          (data['device_id'] ?? user.uid).toString(),
+        );
+        if ((data['device_id'] ?? '').toString().isEmpty) {
+          await doc.reference.set({
+            'device_id': deviceId,
+          }, SetOptions(merge: true));
+        }
+      } else {
+        final linked = data['linked_elders'] as List?;
+        if (linked != null && linked.isNotEmpty) {
+          deviceId = _normalizeDeviceId(linked.first.toString());
+        } else {
+          final linkedUids = data['linked_elder_uids'] as List?;
+          if (linkedUids != null && linkedUids.isNotEmpty) {
+            deviceId = await _loadDeviceIdFromElderUid(
+              linkedUids.first.toString(),
+            );
+          }
+        }
       }
+
+      if (!mounted) return;
+      setState(() {
+        _elderDeviceId = deviceId;
+        _isLoadingLink = false;
+      });
+    } catch (e) {
+      debugPrint('Lỗi tải liên kết lịch sử thuốc: $e');
+      if (mounted) setState(() => _isLoadingLink = false);
     }
   }
 
@@ -88,7 +120,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ),
         ],
       ),
-      body: _elderDeviceId == null
+      body: _isLoadingLink
+          ? const Center(child: CircularProgressIndicator())
+          : _elderDeviceId == null
           ? const Center(child: Text("Chưa kết nối với thiết bị cha mẹ."))
           : Column(
               children: [
@@ -97,13 +131,22 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
                 // 2. Danh sách Timeline Lịch sử từ Firestore
                 Expanded(
-                  child: StreamBuilder<QuerySnapshot>(
-                    stream: FirebaseProvider().getMedicationHistory(
-                      _elderDeviceId!,
-                    ),
+                  child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                    stream: _medicationHistoryStream(),
                     builder: (context, snapshot) {
                       if (snapshot.connectionState == ConnectionState.waiting) {
                         return const Center(child: CircularProgressIndicator());
+                      }
+                      if (snapshot.hasError) {
+                        return Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Text(
+                              "Không tải được lịch sử uống thuốc: ${snapshot.error}",
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        );
                       }
                       if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
                         return const Center(
@@ -112,14 +155,22 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       }
 
                       // Lọc theo ngày đã chọn
-                      final docs = snapshot.data!.docs.where((doc) {
-                        final timestamp = (doc['timestamp'] as Timestamp?)
-                            ?.toDate();
-                        if (timestamp == null) return false;
-                        return timestamp.day == _selectedDate.day &&
-                            timestamp.month == _selectedDate.month &&
-                            timestamp.year == _selectedDate.year;
-                      }).toList();
+                      final docs =
+                          snapshot.data!.docs.where((doc) {
+                            final timestamp = _readDate(
+                              doc.data()['timestamp'],
+                            );
+                            if (timestamp == null) return false;
+                            return _isSameDay(timestamp, _selectedDate);
+                          }).toList()..sort((a, b) {
+                            final aTime =
+                                _readDate(a.data()['timestamp']) ??
+                                DateTime.fromMillisecondsSinceEpoch(0);
+                            final bTime =
+                                _readDate(b.data()['timestamp']) ??
+                                DateTime.fromMillisecondsSinceEpoch(0);
+                            return bTime.compareTo(aTime);
+                          });
 
                       if (docs.isEmpty) {
                         return const Center(
@@ -131,10 +182,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         padding: const EdgeInsets.all(20),
                         itemCount: docs.length,
                         itemBuilder: (context, index) {
-                          final item =
-                              docs[index].data() as Map<String, dynamic>;
-                          final timestamp = (item['timestamp'] as Timestamp?)
-                              ?.toDate();
+                          final item = docs[index].data();
+                          final timestamp = _readDate(item['timestamp']);
                           final timeStr = timestamp != null
                               ? DateFormat('HH:mm').format(timestamp)
                               : "--:--";
@@ -179,21 +228,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          StreamBuilder<QuerySnapshot>(
-            stream: FirebaseProvider().getMedicationHistory(_elderDeviceId!),
+          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: _medicationHistoryStream(),
             builder: (context, snapshot) {
               int taken = 0;
               int missed = 0;
               if (snapshot.hasData) {
                 final docs = snapshot.data!.docs.where((doc) {
-                  final timestamp = (doc['timestamp'] as Timestamp?)?.toDate();
+                  final timestamp = _readDate(doc.data()['timestamp']);
                   if (timestamp == null) return false;
-                  return timestamp.day == _selectedDate.day &&
-                      timestamp.month == _selectedDate.month &&
-                      timestamp.year == _selectedDate.year;
+                  return _isSameDay(timestamp, _selectedDate);
                 });
                 for (var doc in docs) {
-                  if (doc['status'] == 'taken') {
+                  final status = (doc.data()['status'] ?? '').toString();
+                  if (status == 'taken') {
                     taken++;
                   } else {
                     missed++;
@@ -339,6 +387,43 @@ class _HistoryScreenState extends State<HistoryScreen> {
         ],
       ),
     );
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>>? _medicationHistoryStream() {
+    final deviceId = _elderDeviceId;
+    if (deviceId == null) return null;
+    return FirebaseFirestore.instance
+        .collection('medication_history')
+        .where('device_id', isEqualTo: deviceId)
+        .snapshots();
+  }
+
+  Future<String?> _loadDeviceIdFromElderUid(String elderUid) async {
+    final elderDoc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(elderUid)
+        .get();
+    final data = elderDoc.data();
+    if (data == null) return _normalizeDeviceId(elderUid);
+    return _normalizeDeviceId((data['device_id'] ?? elderUid).toString());
+  }
+
+  DateTime? _readDate(dynamic value) {
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value);
+    return null;
+  }
+
+  bool _isSameDay(DateTime a, DateTime b) {
+    return a.year == b.year && a.month == b.month && a.day == b.day;
+  }
+
+  String _normalizeDeviceId(String rawId) {
+    final value = rawId.trim().toUpperCase();
+    if (value.startsWith('AT-')) return value;
+    final seed = value.length >= 6 ? value.substring(0, 6) : value;
+    return 'AT-$seed';
   }
 
   Future<void> _pickDate() async {

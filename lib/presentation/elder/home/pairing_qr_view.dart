@@ -438,14 +438,14 @@ class _QRDisplayScreenState extends State<QRDisplayScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
-          _buildNavItem(Icons.home_outlined, "Home", false, () {
+          _buildNavItem(Icons.home_outlined, "Trang chủ", false, () {
             Get.back();
           }),
-          _buildNavItem(Icons.sensors_rounded, "Pairing", true, () {}),
-          _buildNavItem(Icons.notifications_outlined, "Alerts", false, () {}),
+          _buildNavItem(Icons.sensors_rounded, "Liên kết", true, () {}),
+          _buildNavItem(Icons.notifications_outlined, "Cảnh báo", false, () {}),
           _buildNavItem(
             Icons.settings_accessibility_outlined,
-            "Settings",
+            "Cài đặt",
             false,
             () {},
           ),
