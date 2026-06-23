@@ -162,6 +162,15 @@ class _ElderHealthReportScreenState extends State<ElderHealthReportScreen> {
   }
 
   Widget _buildLargeReportCard(Map<String, dynamic> data) {
+    final measuredAt = _readDate(data);
+    final systolic = _metricText(data, const ['systolic']);
+    final diastolic = _metricText(data, const ['diastolic']);
+    final bloodPressure = systolic == '--' && diastolic == '--'
+        ? '--'
+        : '$systolic/$diastolic';
+    final heartRate = _metricText(data, const ['heart_rate', 'heartRate']);
+    final spo2 = _metricText(data, const ['spo2', 'spO2']);
+
     return Container(
       margin: const EdgeInsets.only(bottom: 20),
       padding: const EdgeInsets.all(24),
@@ -173,24 +182,37 @@ class _ElderHealthReportScreenState extends State<ElderHealthReportScreen> {
       child: Column(
         children: [
           Text(
-            "Ngày đo: ${data['timestamp']?.toDate().toString().substring(0, 16) ?? ''}",
+            "Ngày đo: ${_formatDate(measuredAt)}",
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
           ),
           const Divider(height: 32),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
+          Wrap(
+            spacing: 24,
+            runSpacing: 20,
+            alignment: WrapAlignment.spaceAround,
             children: [
-              _buildStat(
-                "Huyết áp",
-                "${data['systolic']}/${data['diastolic']}",
-                Colors.red,
-              ),
-              _buildStat("Nhịp tim", "${data['heart_rate']}", Colors.orange),
+              _buildStat("Huyết áp", bloodPressure, Colors.red),
+              _buildStat("Nhịp tim", heartRate, Colors.orange),
+              _buildStat("SpO2", spo2, Colors.green),
             ],
           ),
         ],
       ),
     );
+  }
+
+  String _metricText(Map<String, dynamic> data, List<String> keys) {
+    for (final key in keys) {
+      final value = data[key];
+      if (value is num) return value.round().toString();
+      if (value is String && value.trim().isNotEmpty) return value.trim();
+    }
+    return '--';
+  }
+
+  String _formatDate(DateTime? value) {
+    if (value == null) return 'Đang cập nhật';
+    return value.toString().substring(0, 16);
   }
 
   Widget _buildStat(String label, String value, Color color) {

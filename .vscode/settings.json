@@ -1,3 +1,4 @@
 {
-    "java.project.explorer.showNonJavaResources": false
+    "java.project.explorer.showNonJavaResources": false,
+    "cmake.sourceDirectory": "C:/TH_flutter/AnTam_App/linux"
 }

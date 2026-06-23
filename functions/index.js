@@ -1,7 +1,12 @@
-const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const crypto = require("crypto");
+const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const admin = require("firebase-admin");
 
 admin.initializeApp();
+
+const REGION = "asia-southeast1";
+const FALL_ALERT_COOLDOWN_MS = 5 * 60 * 1000;
+const HEALTH_ALERT_COOLDOWN_MS = 10 * 60 * 1000;
 
 function normalizeLocalPhone(input) {
   const cleaned = String(input || "").replace(/[\s.-]/g, "");
@@ -58,8 +63,396 @@ async function findUserRecordByPhone(phoneRaw) {
   return admin.auth().getUserByEmail(accountEmail);
 }
 
+function setCorsHeaders(res) {
+  res.set("Access-Control-Allow-Origin", "*");
+  res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.set("Access-Control-Allow-Headers", "Content-Type, x-device-key");
+}
+
+function jsonResponse(res, status, data) {
+  return res.status(status).json(data);
+}
+
+function readBody(req) {
+  if (Buffer.isBuffer(req.body)) return JSON.parse(req.body.toString("utf8"));
+  if (req.body && typeof req.body === "object") return req.body;
+  if (typeof req.body === "string" && req.body.trim()) {
+    return JSON.parse(req.body);
+  }
+  return {};
+}
+
+function secretsEqual(provided, expected) {
+  if (!provided || !expected) return false;
+  const providedBuffer = Buffer.from(String(provided));
+  const expectedBuffer = Buffer.from(String(expected));
+  if (providedBuffer.length !== expectedBuffer.length) return false;
+  return crypto.timingSafeEqual(providedBuffer, expectedBuffer);
+}
+
+function verifyDeviceKey(req) {
+  const expectedKey = process.env.ESP32_DEVICE_KEY;
+  if (!expectedKey) {
+    const error = new Error("ESP32_DEVICE_KEY is not configured.");
+    error.status = 500;
+    throw error;
+  }
+
+  const providedKey = req.get("x-device-key");
+  if (!secretsEqual(providedKey, expectedKey)) {
+    const error = new Error("Invalid device key.");
+    error.status = 401;
+    throw error;
+  }
+}
+
+function normalizeDeviceId(input) {
+  const value = String(input || "").trim().toUpperCase();
+  if (!value) return "";
+  const normalized = value.startsWith("AT-")
+    ? value
+    : `AT-${value.substring(0, 6)}`;
+  return /^AT-[A-Z0-9_-]{3,32}$/.test(normalized) ? normalized : "";
+}
+
+function optionalNumber(input, min, max) {
+  if (input === undefined || input === null || input === "") return null;
+  const value = Number(input);
+  if (!Number.isFinite(value) || value < min || value > max) return null;
+  return value;
+}
+
+function optionalInt(input, min, max) {
+  const value = optionalNumber(input, min, max);
+  return value === null ? null : Math.round(value);
+}
+
+function readBoolean(input) {
+  if (input === true || input === 1 || input === "1") return true;
+  if (typeof input === "string") return input.toLowerCase() === "true";
+  return false;
+}
+
+function compact(data) {
+  return Object.fromEntries(
+    Object.entries(data).filter(([, value]) => value !== undefined)
+  );
+}
+
+function readElderName(data) {
+  return String(data.fullName || data.name || data.displayName || "Nguoi than");
+}
+
+function evaluateHealthRisk({ heartRate, spo2, systolic, diastolic }) {
+  if (spo2 !== null && spo2 < 92) {
+    return {
+      level: "emergency",
+      message: `SpO2 dang thap (${spo2}%). Can kiem tra ngay.`,
+    };
+  }
+
+  if (heartRate !== null && (heartRate > 130 || heartRate < 50)) {
+    return {
+      level: "emergency",
+      message: `Nhip tim bat thuong (${heartRate} bpm). Can kiem tra ngay.`,
+    };
+  }
+
+  if (
+    systolic !== null &&
+    diastolic !== null &&
+    (systolic >= 180 || diastolic >= 120)
+  ) {
+    return {
+      level: "emergency",
+      message: `Huyet ap rat cao (${systolic}/${diastolic}). Can kiem tra ngay.`,
+    };
+  }
+
+  if (
+    (spo2 !== null && spo2 < 94) ||
+    (heartRate !== null && (heartRate > 110 || heartRate < 55)) ||
+    (systolic !== null && diastolic !== null && (systolic >= 140 || diastolic >= 90))
+  ) {
+    return {
+      level: "warning",
+      message: "Chi so suc khoe can duoc theo doi them.",
+    };
+  }
+
+  return { level: "normal", message: "" };
+}
+
+async function findElderByDeviceId(db, deviceId) {
+  const snapshot = await db
+    .collection("users")
+    .where("device_id", "==", deviceId)
+    .limit(1)
+    .get();
+
+  if (snapshot.empty) return null;
+  const doc = snapshot.docs[0];
+  return {
+    uid: doc.id,
+    data: doc.data() || {},
+  };
+}
+
+function unpairedElder(deviceId) {
+  return {
+    uid: deviceId,
+    data: {
+      name: "Thiet bi ESP32 chua lien ket",
+      role: "unpaired_device",
+      device_id: deviceId,
+    },
+    paired: false,
+  };
+}
+
+async function createCooldownAlert({
+  db,
+  deviceRef,
+  deviceId,
+  elderUid,
+  elderName,
+  field,
+  cooldownMs,
+  alert,
+  sosEvent,
+}) {
+  const now = admin.firestore.Timestamp.now();
+  const alertRef = db.collection("alerts").doc();
+  const sosRef = sosEvent ? db.collection("sos_events").doc() : null;
+
+  return db.runTransaction(async (transaction) => {
+    const deviceDoc = await transaction.get(deviceRef);
+    const lastAt = deviceDoc.exists ? deviceDoc.get(field) : null;
+    const lastMs =
+      lastAt && typeof lastAt.toMillis === "function" ? lastAt.toMillis() : 0;
+
+    if (lastMs && now.toMillis() - lastMs < cooldownMs) {
+      return { created: false };
+    }
+
+    transaction.set(
+      deviceRef,
+      {
+        device_id: deviceId,
+        elder_uid: elderUid,
+        elder_name: elderName,
+        [field]: now,
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+
+    if (sosRef && sosEvent) {
+      transaction.set(
+        sosRef,
+        compact({
+          ...sosEvent,
+          id: sosRef.id,
+          device_id: deviceId,
+          elder_uid: elderUid,
+          elder_name: elderName,
+          status: "waiting",
+          timestamp: now,
+          createdAt: now,
+        })
+      );
+    }
+
+    transaction.set(
+      alertRef,
+      compact({
+        ...alert,
+        device_id: deviceId,
+        elder_uid: elderUid,
+        elder_name: elderName,
+        sos_event_id: sosRef ? sosRef.id : undefined,
+        status: "pending",
+        isRead: false,
+        pushQueued: true,
+        timestamp: now,
+        createdAt: now,
+      })
+    );
+
+    return { created: true, alertId: alertRef.id, sosEventId: sosRef?.id };
+  });
+}
+
+exports.ingestEsp32Vitals = onRequest(
+  { region: REGION, maxInstances: 10 },
+  async (req, res) => {
+    setCorsHeaders(res);
+    if (req.method === "OPTIONS") return res.status(204).send("");
+    if (req.method !== "POST") {
+      return jsonResponse(res, 405, { ok: false, error: "POST only." });
+    }
+
+    let body;
+    try {
+      verifyDeviceKey(req);
+      body = readBody(req);
+    } catch (error) {
+      return jsonResponse(res, error.status || 400, {
+        ok: false,
+        error: error.message || "Invalid request.",
+      });
+    }
+
+    const deviceId = normalizeDeviceId(body.device_id || body.deviceId);
+    const heartRate = optionalInt(body.heart_rate ?? body.heartRate, 25, 240);
+    const spo2 = optionalInt(body.spo2 ?? body.spO2, 50, 100);
+    const systolic = optionalInt(body.systolic, 60, 260);
+    const diastolic = optionalInt(body.diastolic, 30, 180);
+    const fallDetected = readBoolean(body.fall_detected ?? body.fallDetected);
+    const accelMagnitude = optionalNumber(
+      body.accel_magnitude ?? body.accelMagnitude,
+      0,
+      100000
+    );
+    const motionLabel = String(body.motion_label || body.motionLabel || "").trim();
+
+    if (!deviceId) {
+      return jsonResponse(res, 400, { ok: false, error: "Invalid device_id." });
+    }
+
+    const hasVitals =
+      heartRate !== null || spo2 !== null || systolic !== null || diastolic !== null;
+    if (!hasVitals && !fallDetected) {
+      return jsonResponse(res, 400, {
+        ok: false,
+        error: "No valid vitals or fall event supplied.",
+      });
+    }
+
+    const hasRawHeartRate =
+      body.heart_rate !== undefined && body.heart_rate !== null && body.heart_rate !== "" ||
+      body.heartRate !== undefined && body.heartRate !== null && body.heartRate !== "";
+    const hasRawSpo2 =
+      body.spo2 !== undefined && body.spo2 !== null && body.spo2 !== "" ||
+      body.spO2 !== undefined && body.spO2 !== null && body.spO2 !== "";
+
+    if (hasRawHeartRate && heartRate === null) {
+      return jsonResponse(res, 400, { ok: false, error: "Invalid heart_rate." });
+    }
+    if (hasRawSpo2 && spo2 === null) {
+      return jsonResponse(res, 400, { ok: false, error: "Invalid spo2." });
+    }
+
+    const db = admin.firestore();
+    const elder = (await findElderByDeviceId(db, deviceId)) || unpairedElder(deviceId);
+    const paired = elder.paired !== false;
+
+    const now = admin.firestore.Timestamp.now();
+    const elderName = readElderName(elder.data);
+    const risk = evaluateHealthRisk({ heartRate, spo2, systolic, diastolic });
+    const healthMetric = compact({
+      device_id: deviceId,
+      elder_uid: elder.uid,
+      elder_name: elderName,
+      heart_rate: heartRate,
+      heartRate,
+      spo2,
+      systolic,
+      diastolic,
+      fall_detected: fallDetected,
+      motion_label: motionLabel || undefined,
+      accel_magnitude: accelMagnitude,
+      riskLevel: risk.level,
+      risk_level: risk.level,
+      alertMessage: risk.message || undefined,
+      source: "esp32",
+      device_name: String(body.device_name || "ESP32 MAX30100 MPU6050"),
+      device_status: paired ? "paired" : "unpaired",
+      measured_at: now,
+      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    const metricRef = await db.collection("health_metrics").add(healthMetric);
+    const deviceRef = db.collection("devices").doc(deviceId);
+    await deviceRef.set(
+      compact({
+        device_id: deviceId,
+        uid: elder.uid,
+        elder_uid: elder.uid,
+        elder_name: elderName,
+        paired,
+        pairing_status: paired ? "linked" : "unpaired",
+        source: "esp32",
+        last_seen_at: now,
+        last_metric_id: metricRef.id,
+        last_heart_rate: heartRate,
+        last_spo2: spo2,
+        last_fall_detected: fallDetected,
+        updatedAt: now,
+      }),
+      { merge: true }
+    );
+
+    const result = {
+      ok: true,
+      device_id: deviceId,
+      paired,
+      metric_id: metricRef.id,
+      alerts_created: [],
+    };
+
+    if (fallDetected) {
+      const created = await createCooldownAlert({
+        db,
+        deviceRef,
+        deviceId,
+        elderUid: elder.uid,
+        elderName,
+        field: "last_fall_alert_at",
+        cooldownMs: FALL_ALERT_COOLDOWN_MS,
+        alert: {
+          type: "SOS_EMERGENCY",
+          event_type: "fall_detected",
+          level: "emergency",
+          title: "Canh bao te nga",
+          message: `${elderName} co dau hieu te nga theo thiet bi ESP32.`,
+          source: "esp32",
+        },
+        sosEvent: {
+          type: "fall_detected",
+          source: "esp32",
+        },
+      });
+      if (created.created) result.alerts_created.push("fall_detected");
+    }
+
+    if (risk.level !== "normal") {
+      const created = await createCooldownAlert({
+        db,
+        deviceRef,
+        deviceId,
+        elderUid: elder.uid,
+        elderName,
+        field: "last_health_alert_at",
+        cooldownMs: HEALTH_ALERT_COOLDOWN_MS,
+        alert: {
+          type: "health_risk",
+          level: risk.level,
+          title: risk.level === "emergency" ? "Canh bao suc khoe khan cap" : "Canh bao suc khoe",
+          message: risk.message,
+          source: "esp32",
+        },
+      });
+      if (created.created) result.alerts_created.push("health_risk");
+    }
+
+    return jsonResponse(res, 200, result);
+  }
+);
+
 exports.resetPasswordWithVerifiedPhone = onCall(
-  { region: "asia-southeast1" },
+  { region: REGION },
   async (request) => {
     let authPhone = request.auth && request.auth.token.phone_number;
     let authUid = request.auth && request.auth.uid;
