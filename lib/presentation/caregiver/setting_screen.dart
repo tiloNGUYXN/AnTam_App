@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart'; // Đã mở comment để dùng đăng xuất
 import 'package:ungdung_antam/presentation/auth/login_screen.dart';
+import 'package:ungdung_antam/presentation/caregiver/help_support_screen.dart';
+import 'package:ungdung_antam/presentation/caregiver/management/elder_profile_management_screen.dart';
 import 'package:ungdung_antam/presentation/caregiver/management/sos_contacts_screen.dart';
 import 'package:ungdung_antam/presentation/shared/qr_scanner_screen.dart';
 import 'monitoring/geofencing_setup_screen.dart';
@@ -16,6 +19,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   // Trạng thái của các nút Switch
   bool _criticalAlerts = true;
   bool _dailyReminders = false;
+  bool _isSavingNotificationSettings = false;
+  String? _linkedElderDeviceId;
 
   // --- Bảng màu chuẩn từ thiết kế Tailwind ---
   static const Color kPrimary = Color(0xFF00385E);
@@ -27,6 +32,89 @@ class _SettingsScreenState extends State<SettingsScreen> {
   static const Color kTertiary = Color(0xFF671B00);
   static const Color kTertiaryContainer = Color(0xFF8E2900);
   static const Color kError = Color(0xFFBA1A1A);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSettingsAndLinkedElder();
+  }
+
+  Future<void> _loadSettingsAndLinkedElder() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      final data = doc.data() ?? {};
+      final settings = data['notification_settings'] as Map<String, dynamic>?;
+      final linkedElders = data['linked_elders'] as List?;
+      final linkedUids = data['linked_elder_uids'] as List?;
+
+      String? elderDeviceId;
+      if (linkedElders != null && linkedElders.isNotEmpty) {
+        elderDeviceId = _normalizeDeviceId(linkedElders.first.toString());
+      } else if (linkedUids != null && linkedUids.isNotEmpty) {
+        final elderDoc = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(linkedUids.first.toString())
+            .get();
+        final elderData = elderDoc.data() ?? {};
+        elderDeviceId = _normalizeDeviceId(
+          (elderData['device_id'] ?? linkedUids.first).toString(),
+        );
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _criticalAlerts = settings?['critical_alerts'] as bool? ?? true;
+        _dailyReminders = settings?['daily_reminders'] as bool? ?? false;
+        _linkedElderDeviceId = elderDeviceId;
+      });
+    } catch (e) {
+      debugPrint('Loi tai cai dat nguoi con: $e');
+    }
+  }
+
+  Future<void> _updateNotificationSetting(String key, bool value) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    setState(() {
+      if (key == 'critical_alerts') _criticalAlerts = value;
+      if (key == 'daily_reminders') _dailyReminders = value;
+      _isSavingNotificationSettings = true;
+    });
+
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+        'notification_settings': {
+          'critical_alerts': _criticalAlerts,
+          'daily_reminders': _dailyReminders,
+          'updated_at': FieldValue.serverTimestamp(),
+        },
+      }, SetOptions(merge: true));
+    } catch (e) {
+      debugPrint('Loi luu cai dat thong bao: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Không lưu được tùy chỉnh thông báo')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSavingNotificationSettings = false);
+    }
+  }
+
+  String _normalizeDeviceId(String rawId) {
+    final value = rawId.trim();
+    if (value.isEmpty) return '';
+    if (value.startsWith('AT-')) return value.toUpperCase();
+    final seed = value.length >= 6 ? value.substring(0, 6) : value;
+    return 'AT-${seed.toUpperCase()}';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -48,7 +136,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.qr_code_scanner_rounded, color: kPrimary),
-            onPressed: () {},
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const QRScannerScreen()),
+              );
+            },
           ),
           IconButton(
             icon: const Icon(Icons.account_circle_rounded, color: kPrimary),
@@ -64,6 +157,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _buildHeroProfile(),
             const SizedBox(height: 32),
             _buildQRPairingCard(),
+            const SizedBox(height: 24),
+            _buildElderProfileManagement(),
             const SizedBox(height: 24),
             _buildProfileInfo(),
             const SizedBox(height: 24),
@@ -242,6 +337,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Widget _buildElderProfileManagement() {
+    return _buildSectionWrapper(
+      icon: Icons.family_restroom_rounded,
+      iconColor: kPrimary,
+      title: "Quản lý người thân",
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: Container(
+          width: 46,
+          height: 46,
+          decoration: BoxDecoration(
+            color: kPrimary.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: const Icon(Icons.badge_outlined, color: kPrimary),
+        ),
+        title: const Text(
+          "Hồ sơ cha mẹ đã liên kết",
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+        ),
+        subtitle: const Text(
+          "Xem và cập nhật thông tin sức khỏe, liên hệ, địa chỉ",
+          style: TextStyle(fontSize: 12),
+        ),
+        trailing: const Icon(Icons.chevron_right_rounded, color: kPrimary),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => const ElderProfileManagementScreen(),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildInfoRow(String label, String value, bool isHighlighted) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -290,14 +422,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: "Cảnh báo khẩn cấp (SOS)",
             subtitle: "Âm báo mức tối đa khi có ngã hoặc nhịp tim bất thường",
             value: _criticalAlerts,
-            onChanged: (val) => setState(() => _criticalAlerts = val),
+            onChanged: _isSavingNotificationSettings
+                ? null
+                : (val) => _updateNotificationSetting('critical_alerts', val),
           ),
           Divider(color: Colors.grey.shade200, height: 24, thickness: 1),
           _buildSwitchRow(
             title: "Nhắc nhở hàng ngày",
             subtitle: "Giờ uống thuốc và kiểm tra sức khỏe",
             value: _dailyReminders,
-            onChanged: (val) => setState(() => _dailyReminders = val),
+            onChanged: _isSavingNotificationSettings
+                ? null
+                : (val) => _updateNotificationSetting('daily_reminders', val),
           ),
           Divider(color: Colors.grey.shade200, height: 24, thickness: 1),
           ListTile(
@@ -327,7 +463,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required String title,
     required String subtitle,
     required bool value,
-    required ValueChanged<bool> onChanged,
+    required ValueChanged<bool>? onChanged,
   }) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -364,6 +500,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _buildSOSContacts() {
+    final deviceId = _linkedElderDeviceId;
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
@@ -418,23 +555,88 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     color: const Color(0xFFFFDBD0),
                     borderRadius: BorderRadius.circular(20),
                   ),
-                  child: const Text(
-                    "ĐÃ LƯU 2",
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF842500),
-                    ),
+                  child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                    stream: deviceId == null || deviceId.isEmpty
+                        ? null
+                        : FirebaseFirestore.instance
+                              .collection('emergency_contacts')
+                              .where('device_id', isEqualTo: deviceId)
+                              .snapshots(),
+                    builder: (context, snapshot) {
+                      final count = snapshot.data?.docs.length ?? 0;
+                      return Text(
+                        "ĐÃ LƯU $count",
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF842500),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 20),
-            _buildContactItem(
-              "N",
-              "Nguyễn Văn Nam (Con Trai)",
-              "+84 901 234 567",
-            ),
+            if (deviceId == null || deviceId.isEmpty)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: kSurfaceLow,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: const Text(
+                  'Chưa liên kết cha mẹ. Hãy quét mã QR để thêm danh bạ SOS.',
+                  style: TextStyle(color: kSecondary, height: 1.35),
+                ),
+              )
+            else
+              StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                stream: FirebaseFirestore.instance
+                    .collection('emergency_contacts')
+                    .where('device_id', isEqualTo: deviceId)
+                    .snapshots(),
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: CircularProgressIndicator(color: kTertiary),
+                    );
+                  }
+                  final docs = snapshot.data?.docs ?? [];
+                  if (docs.isEmpty) {
+                    return Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: kSurfaceLow,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: const Text(
+                        'Chưa có liên hệ khẩn cấp. Hãy thêm người thân hoặc bác sĩ.',
+                        style: TextStyle(color: kSecondary, height: 1.35),
+                      ),
+                    );
+                  }
+                  return Column(
+                    children: docs.take(3).map((doc) {
+                      final data = doc.data();
+                      final name = (data['name'] ?? 'Liên hệ SOS').toString();
+                      final relation = (data['relation'] ?? '').toString();
+                      final phone = (data['phone'] ?? '').toString();
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _buildContactItem(
+                          name.isEmpty ? 'S' : name.characters.first,
+                          relation.isEmpty ? name : '$name ($relation)',
+                          phone,
+                        ),
+                      );
+                    }).toList(),
+                  );
+                },
+              ),
             const SizedBox(height: 12),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
@@ -449,17 +651,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   borderRadius: BorderRadius.circular(16),
                 ),
               ),
-              onPressed: () {
-                Navigator.push(
+              onPressed: () async {
+                await Navigator.push(
                   context,
                   MaterialPageRoute(
                     builder: (_) => const EmergencyContactsScreen(),
                   ),
                 );
+                if (mounted) _loadSettingsAndLinkedElder();
               },
               icon: const Icon(Icons.person_add_rounded),
               label: const Text(
-                "Thêm Người Liên Hệ",
+                "Quản lý Danh bạ SOS",
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
@@ -528,7 +731,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             elevation: 0,
           ),
-          onPressed: () {},
+          onPressed: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const HelpSupportScreen()),
+            );
+          },
           icon: const Icon(Icons.help_outline_rounded, size: 24),
           label: const Text(
             "Trợ giúp & Hỗ trợ",

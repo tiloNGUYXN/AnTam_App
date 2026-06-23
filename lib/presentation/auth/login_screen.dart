@@ -8,6 +8,7 @@ import 'package:get/get.dart';
 import 'package:ungdung_antam/presentation/caregiver/main_carer_layout.dart';
 import 'package:ungdung_antam/presentation/elder/main_elder_layout.dart';
 import 'package:ungdung_antam/presentation/admin/web_admin_layout.dart';
+import 'package:ungdung_antam/presentation/auth/forgot_password_screen.dart';
 import 'package:ungdung_antam/presentation/auth/register_screen.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -30,6 +31,7 @@ class _LoginScreenState extends State<LoginScreen> {
   static const Color kOnSurface = Color(0xFF191C1E);
   static const Color kOnSurfaceVariant = Color(0xFF54615A);
   static const Color kTertiary = Color(0xFF671B00);
+  static const String kLogoAsset = 'assets/icon/app_icon.png';
 
   @override
   void dispose() {
@@ -184,7 +186,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const Text(
-                            "Chào mừng trở lại",
+                            "Chào mừng trở lại!",
                             style: TextStyle(
                               fontSize: 28,
                               fontWeight: FontWeight.bold,
@@ -193,7 +195,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           const SizedBox(height: 8),
                           const Text(
-                            "Đăng nhập để quản lý hành trình chăm sóc sức khỏe.",
+                            "Đăng nhập để theo dõi sức khỏe và chăm sóc người thân mỗi ngày.",
                             style: TextStyle(
                               fontSize: 15,
                               color: kOnSurfaceVariant,
@@ -201,10 +203,10 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           const SizedBox(height: 32),
 
-                          _buildLabel("Email hoặc Số điện thoại"),
+                          _buildLabel("Số điện thoại"),
                           _buildTextField(
                             icon: Icons.person_outline_rounded,
-                            hintText: "Nhập tài khoản...",
+                            hintText: "Nhập số điện thoại",
                             controller: _emailController,
                           ),
                           const SizedBox(height: 24),
@@ -212,7 +214,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           _buildLabel("Mật khẩu"),
                           _buildTextField(
                             icon: Icons.lock_outline_rounded,
-                            hintText: "••••••••",
+                            hintText: "Nhập mật khẩu",
                             isPassword: true,
                             controller: _passwordController,
                           ),
@@ -221,7 +223,15 @@ class _LoginScreenState extends State<LoginScreen> {
                           Align(
                             alignment: Alignment.centerRight,
                             child: TextButton(
-                              onPressed: () {},
+                              onPressed: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) =>
+                                        const ForgotPasswordScreen(),
+                                  ),
+                                );
+                              },
                               style: TextButton.styleFrom(
                                 padding: EdgeInsets.zero,
                                 minimumSize: Size.zero,
@@ -338,9 +348,17 @@ class _LoginScreenState extends State<LoginScreen> {
       child: Stack(
         fit: StackFit.expand,
         children: [
+          _buildHeroImageFallback(),
           Image.network(
             'https://images.unsplash.com/photo-1576765608535-5f04d1e3f289?q=80&w=1000&auto=format&fit=crop',
             fit: BoxFit.cover,
+            loadingBuilder: (context, child, loadingProgress) {
+              if (loadingProgress == null) return child;
+              return const SizedBox.shrink();
+            },
+            errorBuilder: (context, error, stackTrace) {
+              return const SizedBox.shrink();
+            },
           ),
           Container(
             decoration: const BoxDecoration(
@@ -368,7 +386,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ),
                 Text(
-                  "Healthcare Sanctuary",
+                  "Chăm sóc người thân, dù bạn ở bất cứ đâu",
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -380,6 +398,62 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildHeroImageFallback() {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFE1F4FF), Color(0xFFF7F9FB)],
+        ),
+      ),
+      child: Stack(
+        children: [
+          Positioned(
+            top: -38,
+            right: -28,
+            child: _buildSoftCircle(
+              120,
+              kPrimaryContainer.withValues(alpha: 0.14),
+            ),
+          ),
+          Positioned(
+            left: -34,
+            bottom: 28,
+            child: _buildSoftCircle(96, kPrimary.withValues(alpha: 0.10)),
+          ),
+          Center(
+            child: Container(
+              width: 108,
+              height: 108,
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.94),
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: kPrimary.withValues(alpha: 0.14),
+                    blurRadius: 24,
+                    offset: const Offset(0, 10),
+                  ),
+                ],
+              ),
+              child: Image.asset(kLogoAsset, fit: BoxFit.contain),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSoftCircle(double size, Color color) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
     );
   }
 
@@ -475,19 +549,13 @@ class _LoginScreenState extends State<LoginScreen> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
-                    "ĐĂNG NHẬP",
+                    "TIẾP TỤC",
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
                       color: Colors.white,
                       letterSpacing: 1,
                     ),
-                  ),
-                  SizedBox(width: 12),
-                  Icon(
-                    Icons.arrow_forward_rounded,
-                    color: Colors.white,
-                    size: 24,
                   ),
                 ],
               ),
